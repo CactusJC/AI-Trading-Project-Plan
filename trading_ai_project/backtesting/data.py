@@ -1,0 +1,117 @@
+"""Reproducible, key-free market data from Binance public archives.
+
+Source: https://data.binance.vision (Binance's official public data archive).
+Monthly spot kline ZIPs need no API key, no account and no live-trading
+credentials, and a given month file never changes, which makes backtests
+reproducible. Files are cached on disk so repeat runs work offline.
+"""
+from __future__ import annotations
+
+import io
+import zipfile
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from urllib.request import urlopen
+
+import pandas as pd
+
+BASE_URL = "https://data.binance.vision/data/spot/monthly/klines"
+COLUMNS = [
+    "open_time", "open", "high", "low", "close", "volume", "close_time",
+    "quote_volume", "trades", "taker_buy_base", "taker_buy_quote", "ignore",
+]
+
+
+@dataclass
+class DataQuality:
+    rows: int
+    start: pd.Timestamp
+    end: pd.Timestamp
+    duplicates_removed: int
+    missing_bars: int
+
+
+def parse_klines_csv(raw: bytes) -> pd.DataFrame:
+    """Parse one Binance kline CSV (with or without header) into OHLCV."""
+    text = raw.decode("utf-8")
+    first = text.lstrip().splitlines()[0]
+    has_header = first.lower().startswith("open_time")
+    df = pd.read_csv(
+        io.StringIO(text),
+        header=0 if has_header else None,
+        names=None if has_header else COLUMNS,
+    )
+    df.columns = [str(c).strip().lower() for c in df.columns]
+    # Binance switched open_time from milliseconds to microseconds in 2025
+    # archives; normalise by magnitude.
+    ts = pd.to_numeric(df["open_time"])
+    unit = "us" if ts.iloc[0] > 10**14 else "ms"
+    out = pd.DataFrame({
+        "timestamp": pd.to_datetime(ts, unit=unit, utc=True),
+        "open": pd.to_numeric(df["open"]),
+        "high": pd.to_numeric(df["high"]),
+        "low": pd.to_numeric(df["low"]),
+        "close": pd.to_numeric(df["close"]),
+        "volume": pd.to_numeric(df["volume"]),
+    })
+    return out
+
+
+def validate_ohlcv(df: pd.DataFrame, interval: str = "1d") -> tuple[pd.DataFrame, DataQuality]:
+    """Sort, de-duplicate and sanity-check OHLCV data. Raises on bad data."""
+    if df.empty:
+        raise ValueError("empty dataset")
+    before = len(df)
+    df = (df.sort_values("timestamp")
+            .drop_duplicates("timestamp", keep="first")
+            .reset_index(drop=True))
+    if (df[["open", "high", "low", "close"]] <= 0).any().any():
+        raise ValueError("non-positive prices in dataset")
+    if (df["high"] < df[["open", "close", "low"]].max(axis=1)).any():
+        raise ValueError("high below open/close/low in dataset")
+    if (df["low"] > df[["open", "close", "high"]].min(axis=1)).any():
+        raise ValueError("low above open/close/high in dataset")
+    freq = {"1d": "1D", "1h": "1h", "4h": "4h", "1m": "1min"}.get(interval)
+    missing = 0
+    if freq:
+        expected = pd.date_range(df["timestamp"].iloc[0], df["timestamp"].iloc[-1],
+                                 freq=freq, tz="UTC")
+        missing = int(len(expected) - len(df))
+    quality = DataQuality(
+        rows=len(df), start=df["timestamp"].iloc[0], end=df["timestamp"].iloc[-1],
+        duplicates_removed=before - len(df), missing_bars=missing,
+    )
+    return df, quality
+
+
+def _months(start: date, end: date):
+    y, m = start.year, start.month
+    while (y, m) <= (end.year, end.month):
+        yield y, m
+        m += 1
+        if m == 13:
+            y, m = y + 1, 1
+
+
+def download_klines(symbol: str = "BTCUSDT", interval: str = "1d",
+                    start: date = date(2020, 1, 1), end: date = date(2025, 12, 31),
+                    cache_dir: str | Path = "data/cache") -> tuple[pd.DataFrame, DataQuality]:
+    """Download (or load from cache) monthly klines and return validated OHLCV."""
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    frames = []
+    for year, month in _months(start, end):
+        name = f"{symbol}-{interval}-{year}-{month:02d}.zip"
+        path = cache / name
+        if not path.exists():
+            url = f"{BASE_URL}/{symbol}/{interval}/{name}"
+            with urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed Binance host
+                path.write_bytes(resp.read())
+        with zipfile.ZipFile(path) as zf:
+            csv_name = zf.namelist()[0]
+            frames.append(parse_klines_csv(zf.read(csv_name)))
+    df = pd.concat(frames, ignore_index=True)
+    mask = (df["timestamp"] >= pd.Timestamp(start, tz="UTC")) & \
+           (df["timestamp"] <= pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1))
+    return validate_ohlcv(df[mask], interval)
