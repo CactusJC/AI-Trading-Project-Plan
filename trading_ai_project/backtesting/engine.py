@@ -53,6 +53,19 @@ class BacktestResult:
         return [t for t in self.trades if t.exit_price is not None]
 
 
+# With ewm(adjust=False) the seed price still carries weight
+# (1 - 2/(span+1))**n after n bars: ~e**-2 = 13.5% after `span` bars,
+# which biases early signals toward wherever the series happened to
+# start. After 5*span bars the seed weight is ~e**-10 (negligible), so
+# signals are only trusted after that much history.
+EMA_WARMUP_MULTIPLIER = 5
+
+
+def ema_warmup_bars(span: int) -> int:
+    """Bars of history needed before an EMA(span) signal is unbiased."""
+    return EMA_WARMUP_MULTIPLIER * span
+
+
 def ema(series: pd.Series, span: int) -> pd.Series:
     return series.ewm(span=span, adjust=False, min_periods=span).mean()
 
@@ -62,7 +75,12 @@ def ema_crossover_signal(df: pd.DataFrame, fast: int = 20, slow: int = 50) -> pd
     if fast >= slow:
         raise ValueError("fast EMA span must be smaller than slow EMA span")
     signal = (ema(df["close"], fast) > ema(df["close"], slow)).astype(int)
-    signal[df["close"].rolling(slow).count() < slow] = 0  # warm-up: stay flat
+    # Warm-up: stay flat until the slow EMA has seen 5*slow bars, so the
+    # seed price no longer biases the signal (see EMA_WARMUP_MULTIPLIER).
+    # Callers that have earlier history should prepend it (walk-forward
+    # and evaluate_ppo do) so this does not eat into the judged window.
+    warmup = ema_warmup_bars(slow)
+    signal.iloc[:warmup] = 0
     return signal
 
 

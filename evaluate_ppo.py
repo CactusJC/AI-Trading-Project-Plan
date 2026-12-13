@@ -25,7 +25,7 @@ import pandas as pd
 
 from trading_ai_project.backtesting import (
     HOLDOUT_START, append_holdout_log, ema_crossover_signal,
-    format_summary, run_backtest, summarise)
+    ema_warmup_bars, format_summary, run_backtest, summarise)
 from trading_ai_project.backtesting.engine import BacktestResult
 from trading_ai_project.rl.common import (
     INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series)
@@ -97,15 +97,20 @@ def window_breakdown(equity: pd.Series, benchmark: pd.Series,
               f"{agent_ret * 100:>+9.1f}%{bench_ret * 100:>+9.1f}%")
 
 
-def aligned_baselines(test_df: pd.DataFrame, args):
+def aligned_baselines(test_df: pd.DataFrame, args,
+                      history_df: pd.DataFrame | None = None):
     """Buy-and-hold and EMA curves over the policy's exact horizon.
 
     The policy starts at bar WARMUP_BARS (feature warm-up) with the initial
     balance and first executes at the next bar's open. Baselines computed
     over the full test slice would cover earlier dates, so slice them to
     the same bars: buy-and-hold via an always-long signal (buys at the
-    same first executable open as the policy), EMA signal computed on the
-    full slice first so its own warm-up is honoured, then sliced.
+    same first executable open as the policy), EMA signal computed with
+    5*slow bars of warm-up history first (an EMA seeded only `slow`
+    bars back still carries ~13.5% seed weight), then sliced.
+    ``history_df`` supplies bars before ``test_df`` for that warm-up;
+    without it the EMA baseline stays flat until it has seen 5*slow
+    bars of the test slice itself.
     Returns (benchmark, ema_result) with equity indexed by the same
     timestamps as run_policy's equity curve.
     """
@@ -113,7 +118,14 @@ def aligned_baselines(test_df: pd.DataFrame, args):
     always_long = pd.Series(1, index=aligned.index)
     benchmark = run_backtest(aligned, always_long, args.initial,
                              args.fee_bps, args.slippage_bps)
-    signal = ema_crossover_signal(test_df, 20, 50).iloc[WARMUP_BARS:]
+    need = max(0, ema_warmup_bars(50) + 1 - WARMUP_BARS)
+    if history_df is not None and need:
+        signal_df = pd.concat([history_df.iloc[-need:], test_df],
+                              ignore_index=True)
+        offset = len(signal_df) - len(test_df) + WARMUP_BARS
+    else:
+        signal_df, offset = test_df, WARMUP_BARS
+    signal = ema_crossover_signal(signal_df, 20, 50).iloc[offset:]
     signal.index = aligned.index
     ema_result = run_backtest(aligned, signal, args.initial,
                               args.fee_bps, args.slippage_bps)
@@ -138,12 +150,15 @@ def main(argv=None) -> None:
             sys.exit("No holdout bars loaded; is a complete 2026 month "
                      "published yet?")
         first = int(holdout_mask.idxmax())
-        test_df = df.iloc[max(0, first - WARMUP_BARS):].reset_index(drop=True)
+        test_start = max(0, first - WARMUP_BARS)
+        test_df = df.iloc[test_start:].reset_index(drop=True)
+        history_df = df.iloc[:test_start]
         print(f"\nEvaluating on HOLDOUT {HOLDOUT_START}.."
               f"{test_df['timestamp'].iloc[-1].date()}: "
               f"{int(holdout_mask.sum())} bars (run will be logged)")
     else:
         _train, _val, test_df = split_time_series(df)
+        history_df = df.iloc[:len(df) - len(test_df)]
         print(f"\nEvaluating on untouched test slice: {len(test_df)} bars")
 
     model = PPO.load(args.model, device="cpu")
@@ -158,7 +173,7 @@ def main(argv=None) -> None:
     print(format_summary("PPO agent (out-of-sample)", agent_metrics))
     print(f"  total costs paid: {info['total_costs']:,.2f}")
 
-    benchmark, ema_result = aligned_baselines(test_df, args)
+    benchmark, ema_result = aligned_baselines(test_df, args, history_df)
     print()
     print(format_summary("Buy and hold", summarise(benchmark, ppy)))
     print()
