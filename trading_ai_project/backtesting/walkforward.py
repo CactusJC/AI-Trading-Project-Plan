@@ -283,9 +283,15 @@ def oos_returns(result: WalkForwardResult) -> pd.Series:
     """Per-bar simple returns of the chained out-of-sample equity curve.
 
     Only test-window bars contribute: the chained curve contains nothing
-    else, so no train/dev return can leak into an OOS Monte Carlo.
+    else, so no train/dev return can leak into an OOS Monte Carlo. The
+    first test bar's return (versus the starting balance, including any
+    entry costs paid at its open) is included, not dropped.
     """
-    return result.oos_equity.pct_change().dropna()
+    returns = result.oos_equity.pct_change()
+    if len(returns):
+        returns.iloc[0] = (result.oos_equity.iloc[0]
+                           / result.initial_balance - 1.0)
+    return returns.dropna()
 
 
 def monte_carlo_oos(result: WalkForwardResult, n_sims: int = 2_000,

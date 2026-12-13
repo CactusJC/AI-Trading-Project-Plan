@@ -4,6 +4,7 @@ Synthetic data only, no network, no torch.
 """
 import numpy as np
 import pandas as pd
+import pytest
 
 from trading_ai_project.backtesting import (
     block_bootstrap, format_monte_carlo, monte_carlo_oos, oos_returns,
@@ -55,9 +56,12 @@ def test_oos_mc_uses_only_test_window_returns():
     # Chained OOS equity covers exactly the test bars (400..899); its
     # returns must therefore start after the first test bar and never
     # touch train bars.
-    assert rets.index[0] == df["timestamp"].iloc[401]
+    assert rets.index[0] == df["timestamp"].iloc[400]
     assert rets.index[-1] == df["timestamp"].iloc[-1]
-    assert len(rets) == len(result.oos_equity) - 1
+    assert len(rets) == len(result.oos_equity)
+    # First-bar return is versus the starting balance, not dropped.
+    assert rets.iloc[0] == pytest.approx(
+        result.oos_equity.iloc[0] / result.initial_balance - 1.0)
     # Mangle all train-period prices: parameters may change, but the
     # OOS return series must still span only test timestamps.
     mangled = df.copy()

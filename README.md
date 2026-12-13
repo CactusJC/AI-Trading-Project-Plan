@@ -135,9 +135,9 @@ Honest interpretation:
   OOS +15% over four years is the more believable figure.
 - Out-of-sample Monte Carlo (circular block bootstrap of the chained
   OOS returns, 2,000 simulations, block size 20, seed 42; reproduce
-  with `python walkforward.py --mc`): median final equity 11,543;
-  5th–95th percentile 3,026 – 43,583; probability of loss **42.9%**;
-  probability of a >50% drawdown **66.3%**. Versus the in-sample Monte
+  with `python walkforward.py --mc`): median final equity 11,544;
+  5th–95th percentile 3,074 – 43,438; probability of loss **43.0%**;
+  probability of a >50% drawdown **67.2%**. Versus the in-sample Monte
   Carlo above (3.0% / 42.0%), that gap is the overfitting story in one
   line: resampling returns the strategy actually earned out-of-sample,
   losing money over four years was roughly a coin flip.
