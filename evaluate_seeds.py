@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Evaluate every trained PPO seed on the same out-of-sample slice.
+
+Examples:
+    python evaluate_seeds.py
+    python evaluate_seeds.py --runs-dir runs/ppo --interval 15m
+    python evaluate_seeds.py --holdout   # 2026 holdout; run is logged
+
+Discovers ``<runs-dir>/seed_*/best/best_model.zip`` (the layout
+train_ppo.py writes), runs each model deterministically over the same
+untouched test slice with the same aligned buy-and-hold and EMA 20/50
+baselines as evaluate_ppo.py (identical costs, including the exit cost
+for a position still open at the end), and reports the spread across
+seeds instead of one lucky number.
+
+Verdict rule (explicit, so it cannot be negotiated after seeing the
+numbers): "edge" only if a strict majority of seeds beat EMA 20/50 on
+total return AND the median seed return beats EMA 20/50. Anything else
+is "no edge". No live trading, no orders.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+
+import evaluate_ppo
+from trading_ai_project.backtesting import HOLDOUT_START, append_holdout_log
+from trading_ai_project.rl.common import INTERVALS, load_data
+
+SEED_RE = re.compile(r"seed_(\d+)$")
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--runs-dir", default="runs/ppo",
+                    help="directory containing seed_*/best/best_model.zip")
+    ap.add_argument("--symbol", default="BTCUSDT")
+    ap.add_argument("--interval", default="15m", choices=INTERVALS)
+    ap.add_argument("--start", default="2020-01-01")
+    ap.add_argument("--end", default=None,
+                    help="default: 2025-12-31 (dev) or last complete "
+                         "month with --holdout; dev end is clamped to "
+                         "2025-12-31")
+    ap.add_argument("--holdout", action="store_true",
+                    help="evaluate on the fresh 2026+ holdout instead of "
+                         "the dev test slice; the run is logged to "
+                         "runs/holdout_log.jsonl")
+    ap.add_argument("--fee-bps", type=float, default=10.0)
+    ap.add_argument("--slippage-bps", type=float, default=5.0)
+    ap.add_argument("--allow-short", action="store_true",
+                    help="must match how the models were trained")
+    ap.add_argument("--initial", type=float, default=10_000.0)
+    ap.add_argument("--cache-dir", default="data/cache")
+    return ap.parse_args(argv)
+
+
+def discover_seed_models(runs_dir: str | Path) -> list[tuple[int, Path]]:
+    """[(seed, model_path)] for seed_*/best/best_model.zip, seed order."""
+    runs_dir = Path(runs_dir)
+    found = []
+    if runs_dir.is_dir():
+        for seed_dir in runs_dir.iterdir():
+            match = SEED_RE.match(seed_dir.name)
+            model = seed_dir / "best" / "best_model.zip"
+            if match and model.is_file():
+                found.append((int(match.group(1)), model))
+    return sorted(found)
+
+
+def _median_iqr(values) -> dict:
+    q1, median, q3 = np.percentile(values, [25, 50, 75])
+    return {"median": float(median), "q1": float(q1), "q3": float(q3),
+            "iqr": float(q3 - q1)}
+
+
+def summarise_seeds(rows: list[dict], ema_metrics: dict,
+                    buy_hold_metrics: dict) -> dict:
+    """Spread across seeds + the explicit verdict rule.
+
+    ``rows`` are per-seed metric dicts (total_return_pct, sharpe,
+    max_drawdown_pct, num_trades). "edge" requires a strict majority
+    of seeds beating EMA 20/50 on total return AND the median seed
+    return beating EMA 20/50; otherwise "no edge".
+    """
+    if not rows:
+        raise ValueError("no seed results to summarise")
+    returns = [r["total_return_pct"] for r in rows]
+    ema_ret = ema_metrics["total_return_pct"]
+    bh_ret = buy_hold_metrics["total_return_pct"]
+    beating_ema = sum(1 for r in returns if r > ema_ret)
+    beating_bh = sum(1 for r in returns if r > bh_ret)
+    return_stats = _median_iqr(returns)
+    majority = beating_ema * 2 > len(rows)
+    verdict = ("edge" if majority and return_stats["median"] > ema_ret
+               else "no edge")
+    return {
+        "n_seeds": len(rows),
+        "return_pct": return_stats,
+        "sharpe": _median_iqr([r["sharpe"] for r in rows]),
+        "max_drawdown_pct": _median_iqr(
+            [r["max_drawdown_pct"] for r in rows]),
+        "seeds_beating_ema": beating_ema,
+        "seeds_beating_buy_and_hold": beating_bh,
+        "ema_return_pct": ema_ret,
+        "buy_and_hold_return_pct": bh_ret,
+        "verdict": verdict,
+    }
+
+
+def format_report(rows: list[dict], summary: dict) -> str:
+    lines = [
+        f"{'seed':<8}{'return':>10}{'Sharpe':>9}{'max DD':>10}"
+        f"{'trades':>8}  vs EMA / vs B&H",
+    ]
+    for row in rows:
+        lines.append(
+            f"{row['seed']:<8}{row['total_return_pct']:>+9.1f}%"
+            f"{row['sharpe']:>9.2f}{-row['max_drawdown_pct']:>+9.1f}%"
+            f"{row['num_trades']:>8}  "
+            f"{'beat' if row['total_return_pct'] > summary['ema_return_pct'] else 'lost'} / "
+            f"{'beat' if row['total_return_pct'] > summary['buy_and_hold_return_pct'] else 'lost'}")
+    for label, key, unit in (("return", "return_pct", "%"),
+                             ("Sharpe", "sharpe", ""),
+                             ("max drawdown", "max_drawdown_pct", "%")):
+        stats = summary[key]
+        sign = "-" if key == "max_drawdown_pct" else ""
+        lines.append(
+            f"median {label}: {sign}{stats['median']:.2f}{unit}  "
+            f"(IQR {sign}{stats['q1']:.2f}..{sign}{stats['q3']:.2f}{unit})")
+    lines.append(
+        f"EMA 20/50 return: {summary['ema_return_pct']:+.1f}%  "
+        f"buy-and-hold: {summary['buy_and_hold_return_pct']:+.1f}%")
+    lines.append(
+        f"seeds beating EMA 20/50: {summary['seeds_beating_ema']}/"
+        f"{summary['n_seeds']}  beating buy-and-hold: "
+        f"{summary['seeds_beating_buy_and_hold']}/{summary['n_seeds']}")
+    lines.append(
+        f"Verdict: {summary['verdict']} "
+        f"(edge requires a strict majority of seeds AND the median seed "
+        f"to beat EMA 20/50)")
+    return "\n".join(lines)
+
+
+def evaluate_seed_models(models, test_df, history_df, args):
+    """Run loaded [(seed, path, model)] over one slice.
+
+    Returns (rows, summary, baselines) reusing evaluate_ppo's aligned
+    baselines and exit-cost accounting for every seed.
+    """
+    rows, baselines = [], None
+    for seed, path, model in models:
+        result = evaluate_ppo.evaluate_model(model, test_df, history_df,
+                                             args)
+        rows.append({"seed": seed, "model": str(path), **result["agent"]})
+        baselines = (result["ema_20_50"], result["buy_and_hold"])
+    ema_metrics, buy_hold_metrics = baselines
+    summary = summarise_seeds(rows, ema_metrics, buy_hold_metrics)
+    return rows, summary, baselines
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    discovered = discover_seed_models(args.runs_dir)
+    if not discovered:
+        print(f"No seed models found under {args.runs_dir}/seed_*/best/"
+              f"best_model.zip.\nTrain first, e.g.:\n"
+              f"    python train_ppo.py --seeds 0 1 2 --n-envs 8\n"
+              f"or point --runs-dir at the directory train_ppo.py wrote "
+              f"to.", file=sys.stderr)
+        return 2
+    try:
+        from stable_baselines3 import PPO
+    except ImportError:
+        print("stable-baselines3 not installed. Install with:\n"
+              "    pip install -r requirements-rl.txt", file=sys.stderr)
+        return 2
+
+    df = load_data(args.symbol, args.interval, args.start, args.end,
+                   args.cache_dir, holdout=args.holdout)
+    try:
+        test_df, history_df = evaluate_ppo.evaluation_slice(
+            df, args.holdout)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.holdout:
+        print(f"\nEvaluating {len(discovered)} seed(s) on HOLDOUT "
+              f"{HOLDOUT_START}..{test_df['timestamp'].iloc[-1].date()} "
+              f"(run will be logged)")
+    else:
+        print(f"\nEvaluating {len(discovered)} seed(s) on untouched test "
+              f"slice: {len(test_df)} bars")
+
+    models = [(seed, path, PPO.load(str(path), device="cpu"))
+              for seed, path in discovered]
+    rows, summary, (ema_metrics, buy_hold_metrics) = evaluate_seed_models(
+        models, test_df, history_df, args)
+    print()
+    print(format_report(rows, summary))
+    if args.holdout:
+        log_path = append_holdout_log({
+            "script": "evaluate_seeds.py",
+            "models": [str(path) for _seed, path in discovered],
+            "symbol": args.symbol, "interval": args.interval,
+            "args": vars(args),
+            "metrics": {"seeds": rows, "summary": summary,
+                        "ema_20_50": ema_metrics,
+                        "buy_and_hold": buy_hold_metrics},
+        })
+        print(f"Holdout run logged to {log_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

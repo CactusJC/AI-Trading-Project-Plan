@@ -58,8 +58,33 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+def apply_exit_cost(equity: pd.Series, position: int, fee_bps: float,
+                    slippage_bps: float) -> tuple[pd.Series, float]:
+    """Charge closing an open position at the final bar (reporting only).
+
+    The backtest baselines close any open position at the final close
+    and pay fee+slippage on that fill (see engine.run_backtest). A
+    policy rollout that simply stops would dodge that cost and look
+    artificially better, so deduct the same cost from the last equity
+    point. This never feeds back into training rewards.
+    Returns (adjusted equity, exit cost paid).
+    """
+    if position == 0 or len(equity) == 0:
+        return equity, 0.0
+    cost_rate = (fee_bps + slippage_bps) / 10_000.0
+    exit_cost = float(equity.iloc[-1]) * abs(position) * cost_rate
+    adjusted = equity.copy()
+    adjusted.iloc[-1] -= exit_cost
+    return adjusted, exit_cost
+
+
 def run_policy(model, df: pd.DataFrame, args) -> tuple[pd.Series, dict]:
-    """Deterministic rollout over the full slice; returns equity + info."""
+    """Deterministic rollout over the full slice; returns equity + info.
+
+    The final equity point is net of the exit cost for closing any
+    position still open at the end, exactly like the baselines
+    (``info["exit_cost"]``; included in ``info["total_costs"]``).
+    """
     env = TradingEnv(df, fee_bps=args.fee_bps,
                      slippage_bps=args.slippage_bps, episode_length=None,
                      initial_balance=args.initial,
@@ -73,8 +98,14 @@ def run_policy(model, df: pd.DataFrame, args) -> tuple[pd.Series, dict]:
         equities.append(info["equity"])
         stamps.append(info["timestamp"])
         done = terminated or truncated
-    return pd.Series(equities, index=pd.DatetimeIndex(stamps),
-                     name="equity"), info
+    equity = pd.Series(equities, index=pd.DatetimeIndex(stamps),
+                       name="equity")
+    equity, exit_cost = apply_exit_cost(
+        equity, info["position"], args.fee_bps, args.slippage_bps)
+    info = {**info, "equity": float(equity.iloc[-1]),
+            "exit_cost": exit_cost,
+            "total_costs": info["total_costs"] + exit_cost}
+    return equity, info
 
 
 def window_breakdown(equity: pd.Series, benchmark: pd.Series,
@@ -132,6 +163,49 @@ def aligned_baselines(test_df: pd.DataFrame, args,
     return benchmark, ema_result
 
 
+def evaluation_slice(df: pd.DataFrame, holdout: bool):
+    """(test_df, history_df) for dev test slice or the 2026 holdout.
+
+    Holdout: 2026+ bars only, preceded by WARMUP_BARS of dev history so
+    the feature warm-up does not eat holdout bars; the policy curve then
+    starts exactly at the holdout start. Dev: the untouched test slice
+    of the chronological 70/15/15 split.
+    """
+    if holdout:
+        holdout_mask = df["timestamp"] >= pd.Timestamp(HOLDOUT_START, tz="UTC")
+        if not holdout_mask.any():
+            raise ValueError("No holdout bars loaded; is a complete 2026 "
+                             "month published yet?")
+        first = int(holdout_mask.idxmax())
+        test_start = max(0, first - WARMUP_BARS)
+        return (df.iloc[test_start:].reset_index(drop=True),
+                df.iloc[:test_start])
+    _train, _val, test_df = split_time_series(df)
+    return test_df, df.iloc[:len(df) - len(test_df)]
+
+
+def evaluate_model(model, test_df: pd.DataFrame, history_df, args) -> dict:
+    """Policy + aligned baselines on one slice; metrics for all three.
+
+    Baselines do not depend on the model, but recomputing them here
+    keeps one code path for evaluate_ppo.py and evaluate_seeds.py;
+    they are cheap next to a policy rollout.
+    """
+    equity, info = run_policy(model, test_df, args)
+    ppy = PERIODS_PER_YEAR[args.interval]
+    agent_result = BacktestResult(equity=equity, trades=[],
+                                  initial_balance=args.initial)
+    agent_metrics = summarise(agent_result, ppy)
+    agent_metrics["num_trades"] = info["trades"]
+    benchmark, ema_result = aligned_baselines(test_df, args, history_df)
+    return {
+        "equity": equity, "info": info, "agent": agent_metrics,
+        "benchmark": benchmark, "ema_result": ema_result,
+        "buy_and_hold": summarise(benchmark, ppy),
+        "ema_20_50": summarise(ema_result, ppy),
+    }
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     try:
@@ -141,43 +215,30 @@ def main(argv=None) -> None:
                  "    pip install -r requirements-rl.txt")
     df = load_data(args.symbol, args.interval, args.start, args.end,
                    args.cache_dir, holdout=args.holdout)
+    try:
+        test_df, history_df = evaluation_slice(df, args.holdout)
+    except ValueError as exc:
+        sys.exit(str(exc))
     if args.holdout:
-        # Holdout bars only, preceded by WARMUP_BARS of dev history so the
-        # feature warm-up does not eat holdout bars. The policy curve then
-        # starts exactly at the holdout start.
-        holdout_mask = df["timestamp"] >= pd.Timestamp(HOLDOUT_START, tz="UTC")
-        if not holdout_mask.any():
-            sys.exit("No holdout bars loaded; is a complete 2026 month "
-                     "published yet?")
-        first = int(holdout_mask.idxmax())
-        test_start = max(0, first - WARMUP_BARS)
-        test_df = df.iloc[test_start:].reset_index(drop=True)
-        history_df = df.iloc[:test_start]
         print(f"\nEvaluating on HOLDOUT {HOLDOUT_START}.."
-              f"{test_df['timestamp'].iloc[-1].date()}: "
-              f"{int(holdout_mask.sum())} bars (run will be logged)")
+              f"{test_df['timestamp'].iloc[-1].date()} (run will be logged)")
     else:
-        _train, _val, test_df = split_time_series(df)
-        history_df = df.iloc[:len(df) - len(test_df)]
         print(f"\nEvaluating on untouched test slice: {len(test_df)} bars")
 
     model = PPO.load(args.model, device="cpu")
-    equity, info = run_policy(model, test_df, args)
+    result = evaluate_model(model, test_df, history_df, args)
+    equity, info = result["equity"], result["info"]
+    agent_metrics = result["agent"]
+    benchmark, ema_result = result["benchmark"], result["ema_result"]
     ppy = PERIODS_PER_YEAR[args.interval]
-
-    agent_result = BacktestResult(equity=equity, trades=[],
-                                  initial_balance=args.initial)
-    agent_metrics = summarise(agent_result, ppy)
-    agent_metrics["num_trades"] = info["trades"]
     print()
     print(format_summary("PPO agent (out-of-sample)", agent_metrics))
-    print(f"  total costs paid: {info['total_costs']:,.2f}")
-
-    benchmark, ema_result = aligned_baselines(test_df, args, history_df)
+    print(f"  total costs paid: {info['total_costs']:,.2f} "
+          f"(incl. exit cost {info['exit_cost']:,.2f})")
     print()
-    print(format_summary("Buy and hold", summarise(benchmark, ppy)))
+    print(format_summary("Buy and hold", result["buy_and_hold"]))
     print()
-    print(format_summary("EMA 20/50 baseline", summarise(ema_result, ppy)))
+    print(format_summary("EMA 20/50 baseline", result["ema_20_50"]))
 
     bars_per_day = max(ppy // 365, 1)
     window_breakdown(equity, benchmark.equity,
