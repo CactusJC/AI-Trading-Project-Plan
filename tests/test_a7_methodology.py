@@ -219,3 +219,14 @@ def test_download_without_checksum_warns_and_proceeds(tmp_path, monkeypatch, cap
         cache_dir=tmp_path)
     assert quality.rows == 3
     assert "no checksum available" in capsys.readouterr().out
+
+
+def test_gap_report_lists_accepted_gap_locations():
+    df = make_df(2000, freq="15min", growth=1.0001)
+    gapped = df.drop(index=[500, 900]).reset_index(drop=True)
+    _clean, quality = validate_ohlcv(gapped, "15m")
+    report = quality.gap_report()
+    assert "largest gaps:" in report and "(1 bars)" in report
+    assert str(df["timestamp"].iloc[500]) in report
+    _clean, complete = validate_ohlcv(df, "15m")
+    assert complete.gap_report() == ""

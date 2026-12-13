@@ -104,10 +104,12 @@ windows. Positions are **not** carried across fold boundaries: a position
 still open at a fold's last bar is closed at that close, paying fee +
 slippage, and the next fold starts flat and pays entry costs again if its
 signal is long (buy-and-hold pays the same fold-end exit and re-entry, so
-the comparison stays fair). That overstates costs versus live trading by
-one round trip per fold boundary with an open position — deliberately,
-since independent folds are what make the chaining honest, and the bias
-can only hurt the strategy. The output also reports how many parameter
+the comparison stays fair). That costs one extra round trip per fold
+boundary with an open position, in exchange for independent, chainable
+folds. It is not guaranteed conservative: closing at the fold-end close
+and reopening at the next fold's first open also skips the close-to-open
+move between folds, which helps when that gap is down and hurts when it
+is up. The output also reports how many parameter
 configurations were tried per fold (15 of the 16 grid combinations are
 valid fast<slow pairs), so the multiple-testing behind the chosen
 parameters stays visible; `backtest_montecarlo.py` likewise reports that

@@ -56,6 +56,8 @@ def main() -> None:
           f"duplicates removed: {quality.duplicates_removed}, "
           f"missing bars: {quality.missing_bars} "
           f"({quality.missing_pct:.3f}%)")
+    if quality.gap_report():
+        print(f"  {quality.gap_report()}")
     print(f"Configurations tried: 1 (single EMA {args.fast}/{args.slow}, "
           f"no parameter search -- if you picked these after trying "
           f"others, that selection is not in these numbers)")

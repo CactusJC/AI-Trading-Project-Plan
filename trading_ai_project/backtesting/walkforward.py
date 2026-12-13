@@ -23,10 +23,12 @@ have done with parameters chosen *without* seeing the future:
   slippage (the engine's end-of-run exit), and the next fold starts
   flat, paying entry costs again if its signal is long. Buy-and-hold
   pays the same fold-end exit + re-entry, so the comparison stays fair.
-  This deliberately overstates costs versus live trading (one extra
-  round trip per fold boundary where a position is open) in exchange
-  for folds that are independent and chainable; it can only make the
-  strategy look worse, never better.
+  This costs one extra round trip per fold boundary where a position
+  is open, in exchange for folds that are independent and chainable.
+  Note it is not guaranteed conservative: closing at the fold-end
+  close and reopening at the next fold's first open also skips the
+  close-to-open move between folds, which helps when that gap is down
+  and hurts when it is up.
 
 If the in-sample optimum keeps changing from fold to fold, or the
 out-of-sample result collapses versus the in-sample backtest, that is

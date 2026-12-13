@@ -108,6 +108,18 @@ class DataQuality:
     def missing_pct(self) -> float:
         return self.missing_fraction * 100
 
+    def gap_report(self) -> str:
+        """Human-readable largest gaps, '' when the data is complete.
+
+        Accepted gaps (below the intraday limit, or daily) still matter:
+        the backtest treats the bars around a gap as consecutive, so
+        where the holes are must be visible in every run's output.
+        """
+        if not self.largest_gaps:
+            return ""
+        return ("largest gaps: " + ", ".join(
+            f"{a}..{b} ({n} bars)" for a, b, n in self.largest_gaps))
+
 
 def parse_klines_csv(raw: bytes) -> pd.DataFrame:
     """Parse one Binance kline CSV (with or without header) into OHLCV."""
