@@ -8,10 +8,14 @@ have done with parameters chosen *without* seeing the future:
 - In each train window, pick the EMA parameter pair with the best Sharpe
   ratio from a small grid. Only train data may influence that choice.
 - Evaluate the chosen parameters on the following test window only.
-  Bars before the test window serve purely as indicator warm-up: the
-  signal is forced flat during warm-up, so no warm-up trade is counted,
-  but a position may open at the first test bar's open based on the last
-  warm-up bar's signal (exactly like live trading would).
+  Up to 5*slow bars before each train/test window serve purely as
+  indicator warm-up (an EMA seeded only `slow` bars back still carries
+  ~13.5% seed weight; after 5*slow bars it is ~e**-10, negligible).
+  The signal is forced flat during warm-up, so no warm-up trade is
+  counted, but a position may open at the first window bar's open based
+  on the last warm-up bar's signal (exactly like live trading would).
+  The first fold has no earlier history, so its train window warms up
+  internally and slow parameters simply stay flat longer there.
 - Chain the test windows together into one out-of-sample equity curve
   and compare it with buy-and-hold over the same test windows.
 
@@ -25,7 +29,9 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from .engine import BacktestResult, ema_crossover_signal, run_backtest
+from .engine import (
+    BacktestResult, ema_crossover_signal, ema_warmup_bars, run_backtest,
+)
 from .metrics import summarise
 
 DEFAULT_FAST_GRID = (5, 10, 20, 30)
@@ -73,40 +79,48 @@ class WalkForwardResult:
         return seen
 
 
-def _evaluate_test_window(df: pd.DataFrame, test_start_idx: int,
-                          test_end_idx: int, fast: int, slow: int,
-                          initial_balance: float, fee_bps: float,
-                          slippage_bps: float) -> tuple[BacktestResult, BacktestResult]:
-    """Backtest bars [test_start_idx, test_end_idx) with indicator warm-up.
+def _evaluate_window(df: pd.DataFrame, start_idx: int, end_idx: int,
+                     fast: int, slow: int, initial_balance: float,
+                     fee_bps: float, slippage_bps: float,
+                     benchmark: bool = False):
+    """Backtest bars [start_idx, end_idx) with indicator warm-up.
 
-    Up to `slow` bars before the test window are prepended so the EMAs are
-    warmed up. The signal is forced flat during warm-up except on the last
-    warm-up bar, whose signal may open a position at the first test bar's
-    open. Equity/trades are then restricted to the test window itself.
-    Buy-and-hold gets the identical treatment (buys at the first test
-    bar's open) so both pay the same entry timing and costs.
+    Up to 5*slow bars before the window are prepended so the EMAs are
+    converged (seed weight ~e**-10 instead of ~13.5% after only `slow`
+    bars). Prior bars feed the indicator only: the signal is forced
+    flat during warm-up except on the last warm-up bar, whose signal
+    may open a position at the first window bar's open, and
+    equity/trades are restricted to the window itself. With
+    ``benchmark=True`` also returns buy-and-hold with identical
+    treatment (buys at the first window bar's open).
     """
-    warmup = min(slow, test_start_idx)
-    start_idx = test_start_idx - warmup
-    window = df.iloc[start_idx:test_end_idx].reset_index(drop=True)
+    # +1: the last warm-up bar itself must already have 5*slow bars of
+    # history behind it, because its signal opens the first position.
+    warmup = min(ema_warmup_bars(slow) + 1, start_idx)
+    window = df.iloc[start_idx - warmup:end_idx].reset_index(drop=True)
 
     signal = ema_crossover_signal(window, fast, slow)
     if warmup > 1:
         signal.iloc[:warmup - 1] = 0  # flat during warm-up, no trades counted
-    strategy = run_backtest(window, signal, initial_balance, fee_bps, slippage_bps)
-
-    bh_signal = pd.Series(0, index=window.index)
-    bh_signal.iloc[warmup - 1:] = 1  # buy at first test bar's open, then hold
-    benchmark = run_backtest(window, bh_signal, initial_balance, fee_bps, slippage_bps)
+    strategy = run_backtest(window, signal, initial_balance,
+                            fee_bps, slippage_bps)
 
     def restrict(result: BacktestResult) -> BacktestResult:
         equity = result.equity.iloc[warmup:]
-        test_start_ts = df["timestamp"].iloc[test_start_idx]
-        trades = [t for t in result.trades if t.entry_time >= test_start_ts]
+        start_ts = df["timestamp"].iloc[start_idx]
+        trades = [t for t in result.trades if t.entry_time >= start_ts]
         return BacktestResult(equity=equity, trades=trades,
                               initial_balance=initial_balance)
 
-    return restrict(strategy), restrict(benchmark)
+    if not benchmark:
+        return restrict(strategy)
+    bh_signal = pd.Series(0, index=window.index)
+    # Buy at first window bar's open, then hold. With no warm-up bar
+    # available the earliest fill run_backtest can make is bar 1's open.
+    bh_signal.iloc[max(warmup - 1, 0):] = 1
+    bench = run_backtest(window, bh_signal, initial_balance,
+                         fee_bps, slippage_bps)
+    return restrict(strategy), restrict(bench)
 
 
 def _chain(fold_equities: list[pd.Series], initial_balance: float) -> pd.Series:
@@ -148,23 +162,26 @@ def walk_forward(df: pd.DataFrame,
     test_start_idx = train_bars
     while test_start_idx < len(df):
         test_end_idx = min(test_start_idx + test_bars, len(df))
-        train = df.iloc[test_start_idx - train_bars:test_start_idx] \
-                  .reset_index(drop=True)
+        train_start_idx = test_start_idx - train_bars
+        train = df.iloc[train_start_idx:test_start_idx]
 
-        # Parameter selection uses the train window ONLY.
+        # Parameter selection uses the train window ONLY for metrics;
+        # bars before it feed the EMA warm-up (5*slow) and nothing else,
+        # so early train signals are not seed-biased. The first fold has
+        # no prior history and warms up inside its train window.
         best: tuple[float, int, int] | None = None
         for fast, slow in grid:
-            signal = ema_crossover_signal(train, fast, slow)
-            result = run_backtest(train, signal, initial_balance,
-                                  fee_bps, slippage_bps)
+            result = _evaluate_window(
+                df, train_start_idx, test_start_idx, fast, slow,
+                initial_balance, fee_bps, slippage_bps)
             sharpe = summarise(result, periods_per_year)["sharpe"]
             if best is None or sharpe > best[0]:
                 best = (sharpe, fast, slow)
         train_sharpe, fast, slow = best
 
-        strategy, benchmark = _evaluate_test_window(
+        strategy, benchmark = _evaluate_window(
             df, test_start_idx, test_end_idx, fast, slow,
-            initial_balance, fee_bps, slippage_bps)
+            initial_balance, fee_bps, slippage_bps, benchmark=True)
         folds.append(Fold(
             index=len(folds) + 1,
             train_start=train["timestamp"].iloc[0],

@@ -74,9 +74,11 @@ def test_buy_and_hold_matches_price_move():
 
 
 def test_ema_signal_warmup_is_flat():
-    df = make_df(np.linspace(100, 200, 100))
+    # Warm-up is 5*slow bars: after only `slow` bars the EMA seed price
+    # still carries ~13.5% weight, so early signals would be biased.
+    df = make_df(np.linspace(100, 200, 300))
     signal = ema_crossover_signal(df, fast=5, slow=20)
-    assert signal.iloc[:19].sum() == 0
+    assert signal.iloc[:100].sum() == 0
     assert signal.iloc[-1] == 1
     with pytest.raises(ValueError):
         ema_crossover_signal(df, fast=20, slow=5)
