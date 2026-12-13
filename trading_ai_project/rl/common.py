@@ -1,11 +1,14 @@
 """Shared helpers for PPO training/evaluation scripts."""
 from __future__ import annotations
 
+import json
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
 from ..backtesting.data import download_klines
+from .features import FEATURE_VERSION
 
 # 15m is the default: 2020-2025 is ~210k bars — plenty of experience
 # without the noise and fee-drag of 1m (~3.15M bars, where a 15 bps
@@ -66,3 +69,42 @@ def split_time_series(df: pd.DataFrame, train_frac: float = 0.70,
               f"{part['timestamp'].iloc[0].date()} .. "
               f"{part['timestamp'].iloc[-1].date()}")
     return train, val, test
+
+
+def model_config_path(model_path: str | Path) -> Path:
+    """config.json train_ppo.py wrote next to a model.
+
+    Layout: <out>/seed_N/config.json, model at seed_N/best/best_model.zip
+    or seed_N/final_model.zip. Walk up from the model file until a
+    config.json is found (at most two levels).
+    """
+    path = Path(model_path)
+    for parent in (path.parent, path.parent.parent):
+        candidate = parent / "config.json"
+        if candidate.is_file():
+            return candidate
+    return path.parent / "config.json"
+
+
+def check_feature_version(model_path: str | Path) -> None:
+    """Refuse to evaluate a model trained on other feature scaling.
+
+    Observations changed meaning in FEATURE_VERSION 2 (A6: volatility-
+    relative scaling); feeding v2 features to a v1 policy (or vice versa)
+    silently produces garbage. Models without a recorded version predate
+    the constant and count as version 1.
+    """
+    config_path = model_config_path(model_path)
+    version = 1
+    if config_path.is_file():
+        try:
+            config = json.loads(config_path.read_text())
+            version = int(config.get("feature_version", 1))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            version = 1
+    if version != FEATURE_VERSION:
+        raise ValueError(
+            f"{model_path} was trained with feature version {version}, "
+            f"but this code computes version {FEATURE_VERSION} features; "
+            "evaluating it would feed the policy observations with a "
+            "different meaning. Retrain with the current code.")

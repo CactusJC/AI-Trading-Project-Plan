@@ -160,6 +160,18 @@ python train_ppo.py --seeds 0 1 2 --n-envs 8          # always train several see
 python evaluate_ppo.py --model runs/ppo/seed_0/best/best_model.zip
 ```
 
+### Feature version
+
+Observations are `FEATURE_VERSION = 2`: every feature scale is relative
+to rolling volatility (EMA distances in units of `vol * sqrt(span)`,
+`volatility_ratio = log(vol20/vol100)`, range in units of bar volatility),
+so a feature means the same thing on 15m and on 1d bars. Version 1 used
+fixed constants and saturated on daily bars. `train_ppo.py` records the
+version in each seed's `config.json`; `evaluate_ppo.py` and
+`evaluate_seeds.py` refuse to evaluate a model trained on a different
+version (models without a recorded version count as version 1) instead
+of silently feeding the policy observations with a different meaning.
+
 No GPU needed: PPO with a small MLP is bottlenecked by environment
 simulation, which is CPU work. Expect roughly tens of minutes per seed
 for 1M timesteps on a decent multi-core CPU (machine-dependent estimate;

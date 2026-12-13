@@ -29,7 +29,11 @@ import numpy as np
 
 import evaluate_ppo
 from trading_ai_project.backtesting import HOLDOUT_START, append_holdout_log
-from trading_ai_project.rl.common import INTERVALS, load_data
+from trading_ai_project.rl.common import (
+    INTERVALS,
+    check_feature_version,
+    load_data,
+)
 
 SEED_RE = re.compile(r"seed_(\d+)$")
 
@@ -179,6 +183,12 @@ def main(argv=None) -> int:
               "    pip install -r requirements-rl.txt", file=sys.stderr)
         return 2
 
+    try:
+        for _seed, path in discovered:
+            check_feature_version(path)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     df = load_data(args.symbol, args.interval, args.start, args.end,
                    args.cache_dir, holdout=args.holdout)
     try:
