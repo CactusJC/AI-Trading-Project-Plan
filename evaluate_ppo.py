@@ -147,10 +147,10 @@ def aligned_baselines(test_df: pd.DataFrame, args,
     over the full test slice would cover earlier dates, so slice them to
     the same bars: buy-and-hold via an always-long signal (buys at the
     same first executable open as the policy), EMA signal computed with
-    5*slow bars of warm-up history first (an EMA seeded only `slow`
+    3*slow bars of warm-up history first (an EMA seeded only `slow`
     bars back still carries ~13.5% seed weight), then sliced.
     ``history_df`` supplies bars before ``test_df`` for that warm-up;
-    without it the EMA baseline stays flat until it has seen 5*slow
+    without it the EMA baseline stays flat until it has seen 3*slow
     bars of the test slice itself.
     Returns (benchmark, ema_result) with equity indexed by the same
     timestamps as run_policy's equity curve.

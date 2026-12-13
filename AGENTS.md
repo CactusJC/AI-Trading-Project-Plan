@@ -116,7 +116,7 @@ B7. Stale branches (ppo-training-script, finish-backtest-montecarlo,
 
 ## C. Review follow-ups (Dec 2026)
 
-C1. Walk-forward warm-up handicaps slow EMAs in early folds (fixes A2) — HIGH
+C1. Walk-forward warm-up handicaps slow EMAs in early folds (fixes A2) — done in #30 (stacked on #29)
 - Problem: with 5×slow warm-up and data starting 2020-01-01, EMA x/200 needs
   1000 bars of history. In folds 1–2 (test 2022) it is flat for the WHOLE
   730-bar train window, gets Sharpe 0 by definition, and can still be selected

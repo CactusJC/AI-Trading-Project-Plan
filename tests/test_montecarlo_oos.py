@@ -55,13 +55,14 @@ def test_circular_bootstrap_deterministic_with_seed():
 
 
 def test_oos_mc_uses_only_test_window_returns():
-    df = trending_df(900)
-    result = walk_forward(df, train_bars=400, test_bars=100)
+    df = trending_df(1600)
+    result = walk_forward(df, train_bars=400, test_bars=100,
+                          history_bars=700)
     rets = oos_returns(result)
-    # Chained OOS equity covers exactly the test bars (400..899); its
-    # returns must therefore start after the first test bar and never
-    # touch train bars.
-    assert rets.index[0] == df["timestamp"].iloc[400]
+    # Chained OOS equity covers exactly the test bars (1100..1599);
+    # its returns must therefore start after the first test bar and
+    # never touch train or history bars.
+    assert rets.index[0] == df["timestamp"].iloc[1100]
     assert rets.index[-1] == df["timestamp"].iloc[-1]
     assert len(rets) == len(result.oos_equity)
     # First-bar return is versus the starting balance, not dropped.
@@ -71,8 +72,9 @@ def test_oos_mc_uses_only_test_window_returns():
     # OOS return series must still span only test timestamps.
     mangled = df.copy()
     cols = ["open", "high", "low", "close"]
-    mangled.loc[:399, cols] = mangled.loc[:399, cols].to_numpy() * 3.0
-    rerun = walk_forward(mangled, train_bars=400, test_bars=100)
+    mangled.loc[:1099, cols] = mangled.loc[:1099, cols].to_numpy() * 3.0
+    rerun = walk_forward(mangled, train_bars=400, test_bars=100,
+                         history_bars=700)
     assert oos_returns(rerun).index.equals(rets.index)
     mc = monte_carlo_oos(result, n_sims=200, block_size=20, seed=42)
     assert mc.n_sims == 200
