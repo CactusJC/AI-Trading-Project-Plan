@@ -62,7 +62,10 @@ def main() -> None:
     returns = strategy.equity.pct_change().dropna()
     mc = block_bootstrap(returns, args.initial, n_sims=args.sims,
                          block_size=args.block_size, seed=args.seed)
-    print(format_monte_carlo(mc, args.initial))
+    print(format_monte_carlo(mc, args.initial, label="in-sample"))
+    print("Note: in-sample Monte Carlo resamples the same period the "
+          "parameters were chosen on; for out-of-sample Monte Carlo use "
+          "walkforward.py --mc.")
 
     if args.plot:
         import matplotlib

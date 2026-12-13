@@ -39,10 +39,16 @@ use. No live trading and no real orders are involved.
   (default 5 bps).
 - Results are always shown next to a buy-and-hold benchmark with the same
   costs, with return, CAGR, Sharpe, max drawdown, trade count and win rate.
-- Monte Carlo uses a **block bootstrap** of strategy returns (blocks keep
-  volatility clustering intact), with a fixed seed for reproducibility. It
-  reports final-equity and drawdown percentiles, probability of loss and
-  probability of a >50% drawdown ("ruin").
+- Monte Carlo uses a **circular block bootstrap** of strategy returns
+  (blocks keep volatility clustering intact; block starts are uniform
+  over all bars and wrap around the end, so the last bars are not
+  underrepresented), with a fixed seed for reproducibility. It reports
+  final-equity and drawdown percentiles, probability of loss and
+  probability of a >50% drawdown ("ruin"). The Monte Carlo in this
+  section is **in-sample**: it resamples the same bull-market period the
+  parameters were effectively chosen on, so treat its probabilities as
+  optimistic. For out-of-sample Monte Carlo see `walkforward.py --mc`
+  below.
 
 ### Example results (BTCUSDT 1d, 2020-01-01 – 2025-12-31, 2,192 bars)
 
@@ -59,9 +65,12 @@ The signal stays flat for the first 5×slow bars (EMA warm-up: after only
 | Max drawdown | −51.8% | −76.6% |
 | Trades / win rate | 16 / 44% | 1 / — |
 
-Monte Carlo (2,000 block-bootstrap simulations, block size 20, seed 42):
-median final equity 82,312; 5th–95th percentile 14,457 – 569,284;
-probability of loss 2.0%; probability of a >50% drawdown 40.0%.
+In-sample Monte Carlo (2,000 circular block-bootstrap simulations,
+block size 20, seed 42; reproduce with `python backtest_montecarlo.py`):
+median final equity 81,234; 5th–95th percentile 12,685 – 597,951;
+probability of loss 3.0%; probability of a >50% drawdown 42.0%.
+These probabilities are **in-sample** and optimistic — compare the
+out-of-sample Monte Carlo below.
 
 Read that carefully: over this strongly rising period the strategy
 **underperformed simply holding Bitcoin**, in exchange for a smaller (but
@@ -72,6 +81,7 @@ should not be trusted without out-of-sample testing.
 
 ```bash
 python walkforward.py                        # BTCUSDT 1d, 2020-2025
+python walkforward.py --mc                   # + Monte Carlo on OOS returns
 python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
 ```
 
@@ -123,6 +133,14 @@ Honest interpretation:
   includes the 2020–2021 bull market the walk-forward never got to trade
   out-of-sample, and parameters effectively chosen with hindsight. The
   OOS +15% over four years is the more believable figure.
+- Out-of-sample Monte Carlo (circular block bootstrap of the chained
+  OOS returns, 2,000 simulations, block size 20, seed 42; reproduce
+  with `python walkforward.py --mc`): median final equity 11,543;
+  5th–95th percentile 3,026 – 43,583; probability of loss **42.9%**;
+  probability of a >50% drawdown **66.3%**. Versus the in-sample Monte
+  Carlo above (3.0% / 42.0%), that gap is the overfitting story in one
+  line: resampling returns the strategy actually earned out-of-sample,
+  losing money over four years was roughly a coin flip.
 
 ## PPO agent (new training script)
 

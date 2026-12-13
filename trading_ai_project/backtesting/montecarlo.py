@@ -1,7 +1,11 @@
-"""Monte Carlo analysis via block bootstrap of strategy returns.
+"""Monte Carlo analysis via circular block bootstrap of strategy returns.
 
 Resampling contiguous blocks (instead of single days) preserves short-term
-autocorrelation and volatility clustering. The result answers: "if the same
+autocorrelation and volatility clustering. Block starts are uniform over
+ALL positions and blocks wrap around the end of the series (circular
+bootstrap, Politis & Romano 1992): with starts restricted to
+[0, n - block_size] the last bars would be underrepresented, because they
+can only appear near the end of a block. The result answers: "if the same
 kind of returns had arrived in a different order, how bad/good could the
 outcome plausibly have been?" It does NOT predict future returns.
 """
@@ -26,7 +30,12 @@ class MonteCarloResult:
 def block_bootstrap(returns: pd.Series | np.ndarray, initial_balance: float = 10_000.0,
                     n_sims: int = 2_000, block_size: int = 20, seed: int = 42,
                     ruin_threshold: float = 0.5) -> MonteCarloResult:
-    """Block-bootstrap `returns` (per-bar simple returns) into equity paths."""
+    """Circular block-bootstrap `returns` (per-bar simple returns).
+
+    Every bar is an equally likely block start; blocks that run past the
+    end wrap to the beginning, so the last bars are represented exactly
+    as often as any others.
+    """
     r = np.asarray(returns, dtype=float)
     r = r[np.isfinite(r)]
     if len(r) < block_size * 2:
@@ -34,8 +43,8 @@ def block_bootstrap(returns: pd.Series | np.ndarray, initial_balance: float = 10
     rng = np.random.default_rng(seed)
     n = len(r)
     n_blocks = int(np.ceil(n / block_size))
-    starts = rng.integers(0, n - block_size + 1, size=(n_sims, n_blocks))
-    idx = (starts[:, :, None] + np.arange(block_size)[None, None, :]).reshape(n_sims, -1)[:, :n]
+    starts = rng.integers(0, n, size=(n_sims, n_blocks))
+    idx = ((starts[:, :, None] + np.arange(block_size)[None, None, :]) % n).reshape(n_sims, -1)[:, :n]
     paths = initial_balance * np.cumprod(1 + r[idx], axis=1)
     peaks = np.maximum.accumulate(
         np.hstack([np.full((n_sims, 1), initial_balance), paths]), axis=1)
@@ -52,9 +61,15 @@ def block_bootstrap(returns: pd.Series | np.ndarray, initial_balance: float = 10
     )
 
 
-def format_monte_carlo(mc: MonteCarloResult, initial_balance: float) -> str:
+def format_monte_carlo(mc: MonteCarloResult, initial_balance: float,
+                       label: str | None = None) -> str:
+    """Format MC results; `label` names the return source, e.g.
+    "in-sample" or "out-of-sample", so optimistic in-sample numbers are
+    never mistaken for out-of-sample ones."""
     fe, dd = mc.final_equity_percentiles, mc.max_drawdown_percentiles
-    lines = [f"Monte Carlo (block bootstrap, {mc.n_sims:,} simulations):",
+    scope = f"{label}, " if label else ""
+    lines = [f"Monte Carlo ({scope}circular block bootstrap, "
+             f"{mc.n_sims:,} simulations):",
              "  final equity percentiles:"]
     lines += [f"    p{p:<3} {fe[p]:>12,.2f}  ({fe[p] / initial_balance - 1:+.1%})"
               for p in sorted(fe)]

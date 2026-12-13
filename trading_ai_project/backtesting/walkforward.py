@@ -33,6 +33,7 @@ from .engine import (
     BacktestResult, ema_crossover_signal, ema_warmup_bars, run_backtest,
 )
 from .metrics import summarise
+from .montecarlo import MonteCarloResult, block_bootstrap
 
 DEFAULT_FAST_GRID = (5, 10, 20, 30)
 DEFAULT_SLOW_GRID = (30, 50, 100, 200)
@@ -276,3 +277,27 @@ def holdout_slice_summary(result: WalkForwardResult, holdout_start,
             BacktestResult(sliced(result.oos_benchmark_equity), [],
                            result.initial_balance), periods_per_year),
     }
+
+
+def oos_returns(result: WalkForwardResult) -> pd.Series:
+    """Per-bar simple returns of the chained out-of-sample equity curve.
+
+    Only test-window bars contribute: the chained curve contains nothing
+    else, so no train/dev return can leak into an OOS Monte Carlo.
+    """
+    return result.oos_equity.pct_change().dropna()
+
+
+def monte_carlo_oos(result: WalkForwardResult, n_sims: int = 2_000,
+                    block_size: int = 20, seed: int = 42,
+                    ruin_threshold: float = 0.5) -> MonteCarloResult:
+    """Circular block bootstrap over the chained OOS returns only.
+
+    Unlike the in-sample Monte Carlo in backtest_montecarlo.py (which
+    resamples a bull market the parameters were effectively chosen on),
+    these returns were earned with parameters picked before each test
+    window, so the percentiles describe out-of-sample behaviour.
+    """
+    return block_bootstrap(
+        oos_returns(result), result.initial_balance, n_sims=n_sims,
+        block_size=block_size, seed=seed, ruin_threshold=ruin_threshold)
