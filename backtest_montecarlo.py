@@ -15,6 +15,7 @@ import argparse
 from datetime import date
 
 from trading_ai_project.backtesting import (
+    PERIODS_PER_YEAR,
     block_bootstrap,
     buy_and_hold,
     download_klines,
@@ -24,8 +25,6 @@ from trading_ai_project.backtesting import (
     run_backtest,
     summarise,
 )
-
-PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}
 
 
 def main() -> None:

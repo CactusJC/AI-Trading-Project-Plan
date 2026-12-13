@@ -100,13 +100,13 @@ B2. Move legacy code to `legacy/` (gym_env.py, train_agent.py, evaluate_agent.py
     database/, install.sh, verify_install.py, inspect_client.py, etc.) after
     checking nothing in the new code imports it. Rename requirements.txt
     (CUDA pins, pyodbc, ln-markets) to requirements-legacy.txt.
-B3. Replace setup.py with pyproject.toml; scripts must not depend on the cwd.
+B3. Replace setup.py with pyproject.toml; scripts must not depend on the cwd. — done in #27 (stacked on #26)
 B4. GitHub Actions: pytest with requirements-backtest.txt + gymnasium (no torch),
     plus ruff. Run on PRs to the default branch.
 B5. backtest_montecarlo.py has its own PERIODS_PER_YEAR without 5m/15m; use one
-    shared constant from the backtesting package.
+    shared constant from the backtesting package. — done in #27 (stacked on #26)
 B6. Low priority: run_backtest loops with `.iloc` per bar (slow on 15m). Switch
-    to numpy arrays; add a test proving identical results.
+    to numpy arrays; add a test proving identical results. — done in #27 (stacked on #26)
 B7. Stale branches (ppo-training-script, finish-backtest-montecarlo,
     fix-codex-pr16-review): list them for the owner; do not delete without approval.
 

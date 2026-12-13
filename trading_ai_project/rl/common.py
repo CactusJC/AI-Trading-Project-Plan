@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..backtesting.constants import PERIODS_PER_YEAR
 from ..backtesting.data import download_klines
 from .features import FEATURE_VERSION
 
@@ -15,11 +16,12 @@ from .features import FEATURE_VERSION
 # round trip needs a >0.15% move just to break even, far above the
 # typical 1-minute move). 5m (~630k bars) and 1h (~52k) also work;
 # 1m is allowed but warned about.
+__all__ = ["INTERVALS", "PERIODS_PER_YEAR", "load_data",
+           "split_time_series", "model_config_path", "check_feature_version"]
+
 INTERVALS = ("1m", "5m", "15m", "1h", "4h", "1d")
-PERIODS_PER_YEAR = {
-    "1m": 365 * 24 * 60, "5m": 365 * 24 * 12, "15m": 365 * 24 * 4,
-    "1h": 365 * 24, "4h": 365 * 6, "1d": 365,
-}
+# PERIODS_PER_YEAR is the shared backtesting constant (brief B5),
+# re-exported here for the PPO scripts.
 
 
 def load_data(symbol: str, interval: str, start: str,

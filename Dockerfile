@@ -15,7 +15,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Dependencies first for layer caching: code changes won't reinstall torch.
-COPY requirements-rl.txt requirements-backtest.txt ./
+COPY requirements-rl.txt requirements-backtest.txt pyproject.toml ./
 RUN pip install --upgrade pip \
  && pip install torch --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r requirements-rl.txt -r requirements-backtest.txt
@@ -23,6 +23,8 @@ RUN pip install --upgrade pip \
 # Only the code needed for training/evaluation/backtesting.
 COPY train_ppo.py evaluate_ppo.py evaluate_seeds.py backtest_montecarlo.py walkforward.py ./
 COPY trading_ai_project/ ./trading_ai_project/
+# Install the package (pyproject.toml) so imports work regardless of cwd.
+RUN pip install --no-deps -e .
 
 # Data cache and training output live on volumes (see docker-compose.yml),
 # so they survive container removal and stay visible on the host.

@@ -21,6 +21,7 @@ from datetime import date
 
 from trading_ai_project.backtesting import (
     HOLDOUT_START,
+    PERIODS_PER_YEAR,
     append_holdout_log,
     download_klines,
     format_monte_carlo,
@@ -31,8 +32,6 @@ from trading_ai_project.backtesting.walkforward import (
     monte_carlo_oos,
     walk_forward,
 )
-
-PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}
 
 
 def main() -> None:
