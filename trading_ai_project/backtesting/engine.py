@@ -87,45 +87,70 @@ def ema_crossover_signal(df: pd.DataFrame, fast: int = 20, slow: int = 50) -> pd
 def run_backtest(df: pd.DataFrame, signal: pd.Series,
                  initial_balance: float = 10_000.0,
                  fee_bps: float = 10.0, slippage_bps: float = 5.0) -> BacktestResult:
-    """All-in long/flat backtest. `signal[t]` is acted on at open of t+1."""
+    """All-in long/flat backtest. `signal[t]` is acted on at open of t+1.
+
+    Vectorised with numpy (brief B6): position changes only happen at
+    signal transitions, so equity is filled per holding segment instead
+    of looping over every bar with .iloc. The fill logic is unchanged --
+    entry/exit at the transition bar's open with adverse slippage, fee
+    on every fill, mark-to-market at each close, and any position still
+    open at the end is closed at the final close paying exit costs.
+    tests/test_vectorised_backtest.py proves bar-for-bar identical
+    results against the original per-bar implementation.
+    """
     fee_rate, slip_rate = fee_bps / 10_000, slippage_bps / 10_000
-    cash, qty = initial_balance, 0.0
+    n = len(df)
+    opens = df["open"].to_numpy(dtype=float)
+    closes = df["close"].to_numpy(dtype=float)
+    timestamps = df["timestamp"].tolist()
+    equity = np.full(n, float(initial_balance))
     trades: list[Trade] = []
-    open_trade: Trade | None = None
-    equity = np.empty(len(df))
+    if n == 0 or initial_balance <= 0:
+        return BacktestResult(
+            equity=pd.Series(equity, index=df["timestamp"], name="equity"),
+            trades=trades, initial_balance=initial_balance)
 
-    for t in range(len(df)):
-        if t > 0:
-            want_long = int(signal.iloc[t - 1]) == 1
-            open_price = float(df["open"].iloc[t])
-            if want_long and qty == 0 and cash > 0:
-                fill = open_price * (1 + slip_rate)
-                qty = cash / (fill * (1 + fee_rate))
-                fee = qty * fill * fee_rate
-                cash = 0.0
-                open_trade = Trade(df["timestamp"].iloc[t], fill,
-                                   quantity=qty, fees_paid=fee)
-                trades.append(open_trade)
-            elif not want_long and qty > 0:
-                fill = open_price * (1 - slip_rate)
-                fee = qty * fill * fee_rate
-                cash = qty * fill - fee
-                if open_trade is not None:
-                    open_trade.exit_time = df["timestamp"].iloc[t]
-                    open_trade.exit_price = fill
-                    open_trade.fees_paid += fee
-                    open_trade = None
-                qty = 0.0
-        equity[t] = cash + qty * float(df["close"].iloc[t])
+    # want_long[t]: position held during bar t, decided by signal[t-1]
+    # (acted on at bar t's open). Bar 0 can never hold a position.
+    want_long = np.zeros(n, dtype=bool)
+    if n > 1:
+        want_long[1:] = np.asarray(signal)[:n - 1] == 1
+    prev_long = np.zeros(n, dtype=bool)
+    prev_long[1:] = want_long[:-1]
+    entries = np.flatnonzero(want_long & ~prev_long)
+    exits = np.flatnonzero(~want_long & prev_long)
 
-    # Close any open position at the final close so PnL/win-rate are complete.
-    if open_trade is not None and qty > 0:
-        fill = float(df["close"].iloc[-1]) * (1 - slip_rate)
+    cash = float(initial_balance)
+    flat_from = 0  # equity[flat_from:entry] sits in cash
+    for i, entry in enumerate(entries):
+        equity[flat_from:entry] = cash
+        fill = opens[entry] * (1 + slip_rate)
+        qty = cash / (fill * (1 + fee_rate))
         fee = qty * fill * fee_rate
-        open_trade.exit_time = df["timestamp"].iloc[-1]
-        open_trade.exit_price = fill
-        open_trade.fees_paid += fee
-        equity[-1] = qty * fill - fee
+        trade = Trade(timestamps[entry], fill, quantity=qty, fees_paid=fee)
+        trades.append(trade)
+        exit_idx = exits[i] if i < len(exits) else None
+        if exit_idx is None:
+            # Still open at the end: mark to market, then close at the
+            # final close paying exit costs so PnL is complete.
+            equity[entry:] = qty * closes[entry:]
+            fill = closes[-1] * (1 - slip_rate)
+            fee = qty * fill * fee_rate
+            trade.exit_time = timestamps[-1]
+            trade.exit_price = fill
+            trade.fees_paid += fee
+            equity[-1] = qty * fill - fee
+            flat_from = n
+        else:
+            equity[entry:exit_idx] = qty * closes[entry:exit_idx]
+            fill = opens[exit_idx] * (1 - slip_rate)
+            fee = qty * fill * fee_rate
+            cash = qty * fill - fee
+            trade.exit_time = timestamps[exit_idx]
+            trade.exit_price = fill
+            trade.fees_paid += fee
+            flat_from = exit_idx
+    equity[flat_from:] = cash if trades and flat_from < n else equity[flat_from:]
 
     return BacktestResult(
         equity=pd.Series(equity, index=df["timestamp"], name="equity"),

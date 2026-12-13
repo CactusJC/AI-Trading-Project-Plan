@@ -17,6 +17,7 @@ The `trading_ai_project/backtesting` package needs only numpy/pandas:
 
 ```bash
 pip install -r requirements-backtest.txt
+pip install -e .                              # package importable from any cwd
 python backtest_montecarlo.py                 # BTCUSDT 1d, 2020-2025
 python backtest_montecarlo.py --fast 10 --slow 30 --plot backtest_report.png
 python backtest_montecarlo.py --interval 1h --start 2023-01-01 --end 2025-12-31

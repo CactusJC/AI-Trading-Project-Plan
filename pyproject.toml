@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trading-ai-project"
+version = "0.1.0"
+description = "Honest BTC backtesting toolkit and PPO research agent (no live trading)"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+]
+
+[project.optional-dependencies]
+# RL environment only; torch/Stable-Baselines3 stay in requirements-rl.txt
+# so the CPU-torch index URL can be chosen explicitly at install time.
+rl = ["gymnasium>=0.29,<2"]
+
+# trading_ai_project is a namespace package (no __init__.py at the top
+# level); after `pip install -e .` it imports from any working directory,
+# so the root scripts no longer depend on being run from the repo root
+# for their imports.
+[tool.setuptools.packages.find]
+include = ["trading_ai_project*"]
+namespaces = true

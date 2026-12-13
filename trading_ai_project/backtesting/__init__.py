@@ -3,6 +3,7 @@
 Kept dependency-light (numpy/pandas only) so it runs without TA-Lib,
 PyTorch or Stable-Baselines3.
 """
+from .constants import PERIODS_PER_YEAR
 from .data import (
     DEV_END,
     DEV_START,
@@ -34,7 +35,7 @@ from .walkforward import (
 )
 
 __all__ = [
-    "DEV_END", "DEV_START", "HOLDOUT_START",
+    "DEV_END", "DEV_START", "HOLDOUT_START", "PERIODS_PER_YEAR",
     "BacktestResult", "Fold", "MonteCarloResult", "WalkForwardResult",
     "append_holdout_log", "block_bootstrap", "buy_and_hold",
     "download_klines", "last_complete_month_end", "resolve_data_end",
