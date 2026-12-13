@@ -27,3 +27,6 @@ ta-lib/config.status
 # Generated reports
 backtest_report.png
 trading_ai_project/performance.png
+
+# RL training runs (models, checkpoints, tensorboard logs)
+runs/

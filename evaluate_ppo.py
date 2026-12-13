@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Evaluate a trained PPO model out-of-sample vs honest baselines.
+
+Examples:
+    python evaluate_ppo.py --model runs/ppo/seed_0/best/best_model.zip
+    python evaluate_ppo.py --model runs/ppo/seed_0/final_model.zip \
+        --interval 15m --window-days 30
+
+The model is run deterministically over the untouched test slice (same
+chronological split as train_ppo.py) and compared with buy-and-hold and
+the EMA 20/50 crossover from the backtesting package, all with identical
+fees/slippage. A per-window breakdown shows whether performance is
+consistent or came from one lucky stretch. No live trading, no orders.
+
+If the agent does not beat the EMA baseline out-of-sample, it has not
+learned anything worth trading — that is the most common outcome.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+import numpy as np
+import pandas as pd
+
+from trading_ai_project.backtesting import (
+    buy_and_hold, ema_crossover_signal, format_summary, run_backtest,
+    summarise)
+from trading_ai_project.backtesting.engine import BacktestResult
+from trading_ai_project.rl.common import (
+    INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series)
+from trading_ai_project.rl.env import TradingEnv
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--model", required=True, help="path to SB3 model .zip")
+    ap.add_argument("--symbol", default="BTCUSDT")
+    ap.add_argument("--interval", default="15m", choices=INTERVALS)
+    ap.add_argument("--start", default="2020-01-01")
+    ap.add_argument("--end", default="2025-12-31")
+    ap.add_argument("--fee-bps", type=float, default=10.0)
+    ap.add_argument("--slippage-bps", type=float, default=5.0)
+    ap.add_argument("--allow-short", action="store_true",
+                    help="must match how the model was trained")
+    ap.add_argument("--initial", type=float, default=10_000.0)
+    ap.add_argument("--window-days", type=int, default=30,
+                    help="per-window breakdown length in days")
+    ap.add_argument("--cache-dir", default="data/cache")
+    return ap.parse_args(argv)
+
+
+def run_policy(model, df: pd.DataFrame, args) -> tuple[pd.Series, dict]:
+    """Deterministic rollout over the full slice; returns equity + info."""
+    env = TradingEnv(df, fee_bps=args.fee_bps,
+                     slippage_bps=args.slippage_bps, episode_length=None,
+                     initial_balance=args.initial,
+                     allow_short=args.allow_short, random_start=False)
+    obs, info = env.reset(seed=0)
+    equities, stamps = [info["equity"]], [info["timestamp"]]
+    done = False
+    while not done:
+        action, _ = model.predict(obs, deterministic=True)
+        obs, _reward, terminated, truncated, info = env.step(int(action))
+        equities.append(info["equity"])
+        stamps.append(info["timestamp"])
+        done = terminated or truncated
+    return pd.Series(equities, index=pd.DatetimeIndex(stamps),
+                     name="equity"), info
+
+
+def window_breakdown(equity: pd.Series, benchmark: pd.Series,
+                     window_bars: int) -> None:
+    print(f"\nPer-window returns ({window_bars} bars each):")
+    print(f"{'window start':<14}{'agent':>10}{'buy&hold':>10}")
+    for i in range(0, len(equity) - 1, window_bars):
+        j = min(i + window_bars, len(equity) - 1)
+        if j <= i:
+            break
+        agent_ret = equity.iloc[j] / equity.iloc[i] - 1
+        bench_ret = benchmark.iloc[j] / benchmark.iloc[i] - 1
+        print(f"{str(equity.index[i].date()):<14}"
+              f"{agent_ret * 100:>+9.1f}%{bench_ret * 100:>+9.1f}%")
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    try:
+        from stable_baselines3 import PPO
+    except ImportError:
+        sys.exit("stable-baselines3 not installed. Install with:\n"
+                 "    pip install -r requirements-rl.txt")
+    df = load_data(args.symbol, args.interval, args.start, args.end,
+                   args.cache_dir)
+    _train, _val, test_df = split_time_series(df)
+    print(f"\nEvaluating on untouched test slice: {len(test_df)} bars")
+
+    model = PPO.load(args.model, device="cpu")
+    equity, info = run_policy(model, test_df, args)
+    ppy = PERIODS_PER_YEAR[args.interval]
+
+    agent_result = BacktestResult(equity=equity, trades=[],
+                                  initial_balance=args.initial)
+    agent_metrics = summarise(agent_result, ppy)
+    agent_metrics["num_trades"] = info["trades"]
+    print()
+    print(format_summary("PPO agent (out-of-sample)", agent_metrics))
+    print(f"  total costs paid: {info['total_costs']:,.2f}")
+
+    benchmark = buy_and_hold(test_df, args.initial, args.fee_bps,
+                             args.slippage_bps)
+    print()
+    print(format_summary("Buy and hold", summarise(benchmark, ppy)))
+
+    signal = ema_crossover_signal(test_df, 20, 50)
+    ema_result = run_backtest(test_df, signal, args.initial, args.fee_bps,
+                              args.slippage_bps)
+    print()
+    print(format_summary("EMA 20/50 baseline", summarise(ema_result, ppy)))
+
+    bars_per_day = max(ppy // 365, 1)
+    window_breakdown(equity, benchmark.equity,
+                     args.window_days * bars_per_day)
+    print("\nReminder: one test period, one seed. Compare across seeds "
+          "and periods before believing any of this.")
+
+
+if __name__ == "__main__":
+    main()

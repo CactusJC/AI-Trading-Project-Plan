@@ -77,7 +77,8 @@ def validate_ohlcv(df: pd.DataFrame, interval: str = "1d") -> tuple[pd.DataFrame
         raise ValueError("high below open/close/low in dataset")
     if (df["low"] > df[["open", "close", "high"]].min(axis=1)).any():
         raise ValueError("low above open/close/high in dataset")
-    freq = {"1d": "1D", "1h": "1h", "4h": "4h", "1m": "1min"}.get(interval)
+    freq = {"1d": "1D", "4h": "4h", "1h": "1h", "30m": "30min",
+            "15m": "15min", "5m": "5min", "1m": "1min"}.get(interval)
     missing = 0
     if freq:
         expected = pd.date_range(df["timestamp"].iloc[0], df["timestamp"].iloc[-1],
