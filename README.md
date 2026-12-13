@@ -29,7 +29,14 @@ Market data comes from **Binance's public data archive**
 free, needs **no API key or account**, and a published month file never
 changes, so runs are reproducible. Downloads are cached in `data/cache/`
 (git-ignored) and validated (OHLC sanity, duplicates, missing bars) before
-use. No live trading and no real orders are involved.
+use. Downloads are verified against Binance's published SHA256
+`.CHECKSUM` when available (the checksum is cached next to the ZIP and
+re-checked offline on later loads), and transient download errors are
+retried with exponential backoff (a 404 for an unpublished month is not
+retried). Missing bars are reported as a count and percentage with the
+largest gaps; intraday data with more than 0.1% of bars missing is
+rejected outright instead of silently bridging gaps (daily data only
+warns). No live trading and no real orders are involved.
 
 ### How the backtest stays honest
 
@@ -93,7 +100,18 @@ the indicator (EMA warm-up, so early signals are not seed-biased); no
 warm-up trades are counted. The first fold has no earlier history and
 warms up inside its train window. Test windows are chained into one
 out-of-sample (OOS) equity curve, compared with buy-and-hold over the same
-windows.
+windows. Positions are **not** carried across fold boundaries: a position
+still open at a fold's last bar is closed at that close, paying fee +
+slippage, and the next fold starts flat and pays entry costs again if its
+signal is long (buy-and-hold pays the same fold-end exit and re-entry, so
+the comparison stays fair). That overstates costs versus live trading by
+one round trip per fold boundary with an open position — deliberately,
+since independent folds are what make the chaining honest, and the bias
+can only hurt the strategy. The output also reports how many parameter
+configurations were tried per fold (15 of the 16 grid combinations are
+valid fast<slow pairs), so the multiple-testing behind the chosen
+parameters stays visible; `backtest_montecarlo.py` likewise reports that
+it tried exactly 1 configuration.
 
 ### Walk-forward results (BTCUSDT 1d, OOS 2021-12-31 – 2025-12-31)
 
