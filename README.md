@@ -39,6 +39,33 @@ largest gaps; intraday data with more than 0.1% of bars missing is
 rejected outright instead of silently bridging gaps (daily data only
 warns). No live trading and no real orders are involved.
 
+Measured missing bars on real BTCUSDT archive data, 2020-01-01 –
+2025-12-31 (brief C2, measured 2026-12-13 with the loader's own
+`DataQuality` counting; reproduce per interval with e.g.
+`python -c "from datetime import date; from
+trading_ai_project.backtesting import download_klines;
+print(download_klines('BTCUSDT', '15m', date(2020,1,1),
+date(2025,12,31))[1])"`):
+
+| Interval | Expected bars | Missing | Missing % | Largest gap (UTC) |
+|---|---:|---:|---:|---|
+| 1d | 2,192 | 0 | 0.000% | — |
+| 4h | 13,152 | 1 | 0.008% | 2020-02-19 12:00 (1 bar) |
+| 1h | 52,608 | 31 | 0.059% | 2020-02-19 12:00–16:00 (5 bars) |
+| 15m | 210,432 | 152 | 0.072% | 2020-02-19 11:45–17:15 (23 bars) |
+| 5m | 631,296 | 462 | 0.073% | 2020-02-19 11:40–17:25 (70 bars) |
+| 1m | 3,156,480 | 2,325 | 0.074% | 2020-02-19 11:36–17:29 (354 bars) |
+
+Every interval — including the defaults (15m training, 1d backtest) —
+is below the 0.1% intraday limit, so default training/backtests load
+fine; the margin at 15m is real but not large (0.072% vs 0.100%).
+The gaps are exchange outages, mostly in 2020–2021: after the
+2020-02-19 outage (~5.9 hours) the next largest are 2021-04-25
+(~4.7h), 2021-08-13 (~4.5h), 2020-12-21 (~3.8h) and 2020-06-28
+(~3.3h). Note the limit is a share of the whole loaded period: a
+shorter load window concentrated on 2020–2021 can exceed 0.1% even
+though the full dev period does not.
+
 ### How the backtest stays honest
 
 - Signals use only data up to bar *t*'s close; orders execute at bar

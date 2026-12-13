@@ -144,7 +144,7 @@ C1. Walk-forward warm-up handicaps slow EMAs in early folds (fixes A2) — HIGH
   old-vs-new table explaining every change (see the README rule in Invariants).
   Revisit the "re-optimising actively hurt" conclusion based on the rerun.
 
-C2. Calibrate the 0.1% missing-bar limit on real data (from A7) — HIGH, do first
+C2. Calibrate the 0.1% missing-bar limit on real data (from A7) — done in #29
 - The limit was only tested on synthetic data. If Binance outages in 2020–2021
   exceed 0.1% of 15m bars, `load_data` raises and default PPO training no
   longer starts.
