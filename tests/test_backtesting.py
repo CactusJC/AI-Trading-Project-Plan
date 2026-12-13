@@ -4,8 +4,8 @@ import pandas as pd
 import pytest
 
 from trading_ai_project.backtesting import (
-    block_bootstrap, buy_and_hold, ema_crossover_signal, max_drawdown,
-    parse_klines_csv, run_backtest, summarise, validate_ohlcv,
+    block_bootstrap, buy_and_hold, download_klines, ema_crossover_signal,
+    max_drawdown, parse_klines_csv, run_backtest, summarise, validate_ohlcv,
 )
 
 
@@ -107,3 +107,35 @@ def test_monte_carlo_all_negative_returns_lose():
     mc = block_bootstrap(returns, 10_000, n_sims=100, seed=1)
     assert mc.prob_loss == 1.0
     assert mc.final_equity_percentiles[50] < 10_000
+
+
+def test_validate_rejects_non_finite_prices():
+    for bad_value in (np.nan, np.inf, -np.inf):
+        df = make_df([100, 101, 102])
+        df.loc[1, "close"] = bad_value
+        with pytest.raises(ValueError):
+            validate_ohlcv(df)
+
+
+def test_download_klines_excludes_bar_after_end_date(tmp_path):
+    import zipfile
+    from datetime import date
+
+    # Daily bars 2024-01-30 .. 2024-02-02 in the January archive file;
+    # asking for end=2024-01-31 must not include the 2024-02-01 bar.
+    rows = []
+    for day in (30, 31):
+        ts = int(pd.Timestamp(f"2024-01-{day}", tz="UTC").timestamp() * 1000)
+        rows.append(f"{ts},100,110,90,105,1,{ts},0,0,0,0,0")
+    for day in (1, 2):
+        ts = int(pd.Timestamp(f"2024-02-0{day}", tz="UTC").timestamp() * 1000)
+        rows.append(f"{ts},100,110,90,105,1,{ts},0,0,0,0,0")
+    with zipfile.ZipFile(tmp_path / "BTCUSDT-1d-2024-01.zip", "w") as zf:
+        zf.writestr("BTCUSDT-1d-2024-01.csv", "\n".join(rows) + "\n")
+
+    df, quality = download_klines(
+        "BTCUSDT", "1d", date(2024, 1, 30), date(2024, 1, 31),
+        cache_dir=tmp_path,
+    )
+    assert quality.rows == 2
+    assert quality.end == pd.Timestamp("2024-01-31", tz="UTC")

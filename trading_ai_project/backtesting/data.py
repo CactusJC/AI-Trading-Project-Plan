@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 from urllib.request import urlopen
 
+import numpy as np
 import pandas as pd
 
 BASE_URL = "https://data.binance.vision/data/spot/monthly/klines"
@@ -66,6 +67,10 @@ def validate_ohlcv(df: pd.DataFrame, interval: str = "1d") -> tuple[pd.DataFrame
     df = (df.sort_values("timestamp")
             .drop_duplicates("timestamp", keep="first")
             .reset_index(drop=True))
+    # NaN/inf would slip past the comparisons below (they evaluate False),
+    # so reject non-finite prices explicitly first.
+    if not np.isfinite(df[["open", "high", "low", "close"]].to_numpy(dtype=float)).all():
+        raise ValueError("non-finite prices in dataset")
     if (df[["open", "high", "low", "close"]] <= 0).any().any():
         raise ValueError("non-positive prices in dataset")
     if (df["high"] < df[["open", "close", "low"]].max(axis=1)).any():
@@ -112,6 +117,8 @@ def download_klines(symbol: str = "BTCUSDT", interval: str = "1d",
             csv_name = zf.namelist()[0]
             frames.append(parse_klines_csv(zf.read(csv_name)))
     df = pd.concat(frames, ignore_index=True)
+    # Upper bound exclusive: end is inclusive as a date, so keep bars
+    # strictly before midnight after end (not the next day's first bar).
     mask = (df["timestamp"] >= pd.Timestamp(start, tz="UTC")) & \
-           (df["timestamp"] <= pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1))
+           (df["timestamp"] < pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=1))
     return validate_ohlcv(df[mask], interval)
