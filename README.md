@@ -175,11 +175,13 @@ laten draaien, resultaten op een volume.
 
 ```bash
 git clone https://github.com/CactusJC/AI-Trading-Project-Plan.git
-cd AI-Trading-Project-Plan
-git checkout ppo-training-script   # of main zodra de PR gemerged is
+cd AI-Trading-Project-Plan         # standaardbranch (feature-ai-trading-bot) bevat alle fixes
 docker compose build               # eerste keer duurt even; image is enkele GB (torch)
-docker compose run --rm train      # defaults: 15m, seeds 0 1 2, 16 parallelle envs
+PUID=99 PGID=100 docker compose run --rm train   # Unraid; defaults: 15m, seeds 0 1 2, 16 envs
 ```
+
+Gebruik **niet** de oude branch `ppo-training-script`: die staat vóór de
+fixes uit PR #17 en crasht bij het opzetten van de validatie-env.
 
 - De eerste run downloadt de Binance-data naar `./data/cache` op de host;
   modellen, logs en config komen in `./runs`. Beide blijven bewaard als de
@@ -193,7 +195,15 @@ docker compose run --rm train      # defaults: 15m, seeds 0 1 2, 16 parallelle e
 - Evalueren kan met dezelfde image:
   `docker compose --profile eval run --rm evaluate --model runs/ppo/seed_0/best/best_model.zip`
 - Geen GPU-reservering en geen netwerkpoorten: dit is puur CPU-batchwerk.
-  De container draait als non-root user.
+- Rechten: Docker maakt een ontbrekende `./data` of `./runs` aan als root.
+  De container start daarom heel kort als root, maakt alleen die twee mappen
+  eigendom van `PUID:PGID` en draait de training daarna als die gebruiker
+  (nooit als root). Standaard is dat 1000:1000; op Unraid is appdata meestal
+  `nobody:users`, dus zet `PUID=99 PGID=100`. Wissel je later van PUID, zet
+  dan de eigenaar van bestaande bestanden in `./runs` zelf goed.
+- Evaluatie en checkpoints: `--eval-freq` telt totale timesteps over alle
+  parallelle envs (standaard elke 50k, dus ~20 validatie-evaluaties per
+  1M-step-run). Het script waarschuwt als er minder dan 3 evaluaties passen.
 
 ## Tests
 

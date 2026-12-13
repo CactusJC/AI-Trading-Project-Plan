@@ -8,3 +8,6 @@ gymnasium>=0.29,<2
 stable-baselines3>=2.3,<3
 torch>=2.0
 matplotlib>=3.8
+# train_ppo.py writes TensorBoard logs (runs/ppo/seed_*/tb); SB3 does not
+# install tensorboard itself and model.learn() fails without it.
+tensorboard>=2.14

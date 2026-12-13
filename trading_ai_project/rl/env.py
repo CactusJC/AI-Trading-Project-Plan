@@ -13,7 +13,9 @@ Design choices (fixing the old env's known flaws):
   scaled), not raw currency change, so it is comparable across price
   levels and account sizes.
 - Episodes are contiguous windows with a random start (training) or the
-  full series (evaluation), so the agent cannot memorise one path.
+  full series (evaluation), so the agent cannot memorise one path. The end
+  of a window is reported as `truncated` (a time limit), not `terminated`;
+  only a blown-up account (equity <= 1% of start) terminates.
 
 Accounting is fractional/all-in like the backtest engine: position is
 -1/0/+1 times current equity. Shorting is available but off by default;
@@ -174,6 +176,13 @@ class TradingEnv(gym.Env):
         self._t = nxt
         reward = float(np.log(max(self._equity, 1e-12) / equity_before))
         reward *= self.reward_scale
-        terminated = self._t >= self._episode_end or \
-            self._equity <= 0.01 * self.initial_balance
-        return self._obs(), reward, bool(terminated), False, self._info()
+        # Only a blown-up account is a true terminal state. Reaching the
+        # episode window's end (or the end of the data) is a time limit:
+        # report it as `truncated` so PPO bootstraps the value of the last
+        # observation instead of learning that the world ends after
+        # `episode_length` bars — the observation carries no time-remaining
+        # feature, so treating it as terminal would bias the value function.
+        terminated = self._equity <= 0.01 * self.initial_balance
+        truncated = (not terminated) and self._t >= self._episode_end
+        return self._obs(), reward, bool(terminated), bool(truncated), \
+            self._info()
