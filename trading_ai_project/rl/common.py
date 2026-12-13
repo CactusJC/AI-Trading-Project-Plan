@@ -42,7 +42,10 @@ def load_data(symbol: str, interval: str, start: str,
         cache_dir=cache_dir, holdout=holdout)
     print(f"Data: {symbol} {interval}, {quality.rows} bars, "
           f"{quality.start.date()} .. {quality.end.date()}, "
-          f"missing bars: {quality.missing_bars}")
+          f"missing bars: {quality.missing_bars} "
+          f"({quality.missing_pct:.3f}%)")
+    if quality.gap_report():
+        print(f"  {quality.gap_report()}")
     return df
 
 
