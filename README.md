@@ -194,6 +194,25 @@ The original agent (`trading_ai_project/env/gym_env.py`, `train_agent.py`,
 unnormalised observations, raw-currency reward, negligible slippage and
 TA-Lib dependency are why the new env exists.
 
+### Multi-seed evaluation
+
+One seed proves nothing, so evaluate all of them on the same slice:
+
+```bash
+python evaluate_seeds.py                    # runs/ppo/seed_*/best/best_model.zip
+python evaluate_seeds.py --holdout          # 2026 holdout; run is logged
+```
+
+Every seed is compared with the same aligned buy-and-hold and EMA 20/50
+baselines and identical costs — including the exit cost for a position
+still open at the end of the slice, which the baselines also pay. The
+report shows a per-seed table, median and IQR of return/Sharpe/max
+drawdown, and how many seeds beat each baseline. The verdict rule is
+fixed in advance: **"edge" only if a strict majority of seeds beat
+EMA 20/50 and the median seed return beats EMA 20/50; otherwise
+"no edge".** No models trained yet means no numbers here — the script
+says so plainly instead of crashing.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
@@ -241,7 +260,8 @@ already been looked at, so it is no longer a clean test. Everything from
 - Without an explicit `--holdout` flag, holdout data is never loaded: the
   data end is clamped to 2025-12-31 in the loader, even if you pass a later
   `--end`.
-- `python evaluate_ppo.py --model <zip> --holdout` evaluates on 2026 bars
+- `python evaluate_ppo.py --model <zip> --holdout` and
+  `python evaluate_seeds.py --holdout` evaluate on 2026 bars
   up to the last complete month; `python walkforward.py --holdout` extends
   the walk-forward into 2026. A month Binance has not published yet (404)
   is skipped with a warning.

@@ -1,0 +1,170 @@
+"""A4/A5: exit-cost fairness + multi-seed evaluation.
+
+Synthetic data and fake policies only; no network, no torch/SB3.
+"""
+import argparse
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import evaluate_ppo
+import evaluate_seeds
+
+
+def make_df(n=600):
+    rng = np.random.default_rng(1)
+    closes = 100 * np.exp(np.cumsum(rng.normal(0, 0.002, n)))
+    opens = np.roll(closes, 1)
+    opens[0] = closes[0]
+    return pd.DataFrame({
+        "timestamp": pd.date_range("2024-01-01", periods=n,
+                                   freq="15min", tz="UTC"),
+        "open": opens,
+        "high": np.maximum(opens, closes) * 1.001,
+        "low": np.minimum(opens, closes) * 0.999,
+        "close": closes,
+        "volume": np.full(n, 100.0),
+    })
+
+
+def eval_args():
+    return argparse.Namespace(fee_bps=10.0, slippage_bps=5.0,
+                              allow_short=False, initial=10_000.0,
+                              interval="15m")
+
+
+class FlatModel:
+    def predict(self, obs, deterministic=True):
+        return 0, None
+
+
+class LongModel:
+    def predict(self, obs, deterministic=True):
+        return 1, None
+
+
+# -- A5: exit cost -------------------------------------------------------
+
+def test_apply_exit_cost_charges_open_position_only():
+    equity = pd.Series([10_000.0, 11_000.0])
+    adjusted, cost = evaluate_ppo.apply_exit_cost(equity, 1, 10.0, 5.0)
+    assert cost == pytest.approx(11_000.0 * 0.0015)
+    assert adjusted.iloc[-1] == pytest.approx(11_000.0 - cost)
+    assert adjusted.iloc[0] == 10_000.0  # earlier points untouched
+    # Flat at the end: nothing to close, nothing charged.
+    adjusted, cost = evaluate_ppo.apply_exit_cost(equity, 0, 10.0, 5.0)
+    assert cost == 0.0
+    assert adjusted.equals(equity)
+    # Short close pays the same rate.
+    _adjusted, cost = evaluate_ppo.apply_exit_cost(equity, -1, 10.0, 5.0)
+    assert cost == pytest.approx(11_000.0 * 0.0015)
+
+
+def test_run_policy_charges_exit_cost_like_baselines():
+    test_df = make_df(600)
+    equity, info = evaluate_ppo.run_policy(LongModel(), test_df,
+                                          eval_args())
+    assert info["position"] == 1
+    assert info["exit_cost"] > 0
+    # Final equity is net: gross = net + exit cost, rate 15 bps of gross.
+    gross = equity.iloc[-1] + info["exit_cost"]
+    assert info["exit_cost"] == pytest.approx(gross * 0.0015)
+    assert info["total_costs"] >= info["exit_cost"]
+    # Flat policy pays no exit cost.
+    _equity, info = evaluate_ppo.run_policy(FlatModel(), test_df,
+                                           eval_args())
+    assert info["position"] == 0
+    assert info["exit_cost"] == 0.0
+
+
+# -- A4: discovery, summary, verdict ------------------------------------
+
+def test_discover_seed_models(tmp_path):
+    for seed in (2, 0, 10):
+        best = tmp_path / f"seed_{seed}" / "best"
+        best.mkdir(parents=True)
+        (best / "best_model.zip").write_bytes(b"dummy")
+    # Decoys: no best model, wrong name, plain file.
+    (tmp_path / "seed_1").mkdir()
+    (tmp_path / "seed_x" / "best").mkdir(parents=True)
+    (tmp_path / "seed_x" / "best" / "best_model.zip").write_bytes(b"x")
+    (tmp_path / "notes.txt").write_text("hi")
+    found = evaluate_seeds.discover_seed_models(tmp_path)
+    assert [seed for seed, _path in found] == [0, 2, 10]
+    assert evaluate_seeds.discover_seed_models(tmp_path / "missing") == []
+
+
+def row(return_pct, sharpe=0.5, dd=20.0, trades=10):
+    return {"total_return_pct": return_pct, "sharpe": sharpe,
+            "max_drawdown_pct": dd, "num_trades": trades}
+
+
+EMA = {"total_return_pct": 10.0}
+BH = {"total_return_pct": 30.0}
+
+
+def test_median_and_iqr():
+    rows = [row(0.0), row(10.0), row(20.0), row(30.0), row(100.0)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["return_pct"]["median"] == pytest.approx(20.0)
+    assert summary["return_pct"]["q1"] == pytest.approx(10.0)
+    assert summary["return_pct"]["q3"] == pytest.approx(30.0)
+    assert summary["return_pct"]["iqr"] == pytest.approx(20.0)
+    assert summary["seeds_beating_ema"] == 3
+    assert summary["seeds_beating_buy_and_hold"] == 1
+
+
+def test_verdict_requires_majority_and_median():
+    # Clear majority beats EMA and median beats EMA: edge.
+    rows = [row(20.0), row(30.0), row(5.0)]
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "edge"
+    # Minority beats EMA (one lucky seed): no edge.
+    rows = [row(100.0), row(0.0), row(-5.0)]
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "no edge"
+    # Exactly half is not a strict majority: no edge.
+    rows = [row(20.0), row(30.0), row(0.0), row(-5.0)]
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "no edge"
+    # Majority beats EMA but median does not (possible when the EMA
+    # return sits between median and the winning seeds... construct:
+    # 3/5 beat 10% yet median is 10% exactly, not above).
+    rows = [row(50.0), row(40.0), row(10.0), row(10.0), row(-20.0)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["seeds_beating_ema"] == 2
+    assert summary["verdict"] == "no edge"
+    with pytest.raises(ValueError):
+        evaluate_seeds.summarise_seeds([], EMA, BH)
+
+
+def test_evaluate_seed_models_with_fake_policies():
+    test_df = make_df(600)
+    models = [(0, "seed_0/best/best_model.zip", FlatModel()),
+              (1, "seed_1/best/best_model.zip", LongModel())]
+    rows, summary, (ema, bh) = evaluate_seeds.evaluate_seed_models(
+        models, test_df, None, eval_args())
+    assert [r["seed"] for r in rows] == [0, 1]
+    assert rows[0]["total_return_pct"] == pytest.approx(0.0)
+    assert rows[0]["num_trades"] == 0
+    assert rows[1]["num_trades"] == 1
+    assert summary["n_seeds"] == 2
+    assert summary["verdict"] in ("edge", "no edge")
+    report = evaluate_seeds.format_report(rows, summary)
+    assert "Verdict:" in report and "median return" in report
+
+
+def test_no_models_is_friendly_error(tmp_path, capsys):
+    rc = evaluate_seeds.main(["--runs-dir", str(tmp_path / "runs")])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "No seed models found" in err
+    assert "train_ppo.py" in err
+
+
+def test_help_works_without_torch(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        evaluate_seeds.main(["--help"])
+    assert excinfo.value.code == 0
+    assert "--holdout" in capsys.readouterr().out
