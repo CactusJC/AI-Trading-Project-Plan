@@ -154,7 +154,7 @@ C2. Calibrate the 0.1% missing-bar limit on real data (from A7) — done in #29
   threshold or the gap handling yourself. Report the numbers and stop; the
   owner decides how gaps are handled.
 
-C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4)
+C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4) — done in #31
 - Now "edge" = strict majority beats EMA 20/50 on total return + median beats
   it. In a bull period an agent that is simply long more often passes that.
 - New three-state verdict:
@@ -165,7 +165,7 @@ C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4)
 - Accept: tests for all three outcomes, including a high-return/low-Sharpe case
   that must not be "edge".
 
-C4. Holdout log must not mix dev and holdout Monte Carlo (from A3)
+C4. Holdout log must not mix dev and holdout Monte Carlo (from A3) — done in #31
 - `walkforward.py --holdout --mc` logs a Monte Carlo over the full 2022–2026 OOS
   curve inside the holdout log. Run the MC for the log on the holdout slice
   only (same slicing as `holdout_slice_summary`), and if the full-curve MC is

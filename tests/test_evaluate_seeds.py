@@ -100,8 +100,8 @@ def row(return_pct, sharpe=0.5, dd=20.0, trades=10):
             "max_drawdown_pct": dd, "num_trades": trades}
 
 
-EMA = {"total_return_pct": 10.0}
-BH = {"total_return_pct": 30.0}
+EMA = {"total_return_pct": 10.0, "sharpe": 0.4}
+BH = {"total_return_pct": 30.0, "sharpe": 0.3}
 
 
 def test_median_and_iqr():
@@ -115,28 +115,76 @@ def test_median_and_iqr():
     assert summary["seeds_beating_buy_and_hold"] == 1
 
 
-def test_verdict_requires_majority_and_median():
-    # Clear majority beats EMA and median beats EMA: edge.
-    rows = [row(20.0), row(30.0), row(5.0)]
+def test_verdict_inconclusive_below_five_seeds():
+    # Even unanimous wins on return AND Sharpe: too few seeds (C3).
+    for n in (1, 3, 4):
+        rows = [row(50.0, sharpe=1.0)] * n
+        summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+        assert summary["verdict"] == "inconclusive"
+        assert summary["verdict_criteria"]["enough_seeds"] is False
+    # And unanimous losses are inconclusive too, not "no edge".
+    rows = [row(-50.0, sharpe=-1.0)] * 4
     assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
-        == "edge"
-    # Minority beats EMA (one lucky seed): no edge.
-    rows = [row(100.0), row(0.0), row(-5.0)]
-    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
-        == "no edge"
-    # Exactly half is not a strict majority: no edge.
-    rows = [row(20.0), row(30.0), row(0.0), row(-5.0)]
-    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
-        == "no edge"
-    # Majority beats EMA but median does not (possible when the EMA
-    # return sits between median and the winning seeds... construct:
-    # 3/5 beat 10% yet median is 10% exactly, not above).
-    rows = [row(50.0), row(40.0), row(10.0), row(10.0), row(-20.0)]
+        == "inconclusive"
+
+
+def test_verdict_edge_requires_return_and_sharpe():
+    # 5 seeds, strict majority + median beat EMA on both: edge.
+    rows = [row(20.0, 0.6), row(30.0, 0.7), row(25.0, 0.5),
+            row(5.0, 0.1), row(0.0, 0.0)]
     summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
-    assert summary["seeds_beating_ema"] == 2
+    assert summary["verdict"] == "edge"
+    assert all(summary["verdict_criteria"].values())
+    assert summary["seeds_beating_ema_return_and_sharpe"] == 3
+
+
+def test_verdict_high_return_low_sharpe_is_no_edge():
+    # Simply long more often in a bull period: every seed beats EMA
+    # on return, none on Sharpe. Must not be "edge" (C3).
+    rows = [row(80.0, 0.2), row(70.0, 0.1), row(60.0, 0.3),
+            row(90.0, 0.0), row(50.0, 0.2)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["seeds_beating_ema"] == 5
+    assert summary["seeds_beating_ema_sharpe"] == 0
     assert summary["verdict"] == "no edge"
+    criteria = summary["verdict_criteria"]
+    assert criteria["median_beats_ema_return"] is True
+    assert criteria["median_beats_ema_sharpe"] is False
+    assert criteria["majority_beats_ema_return_and_sharpe"] is False
+
+
+def test_verdict_majority_and_median_boundaries():
+    # Exactly half beating EMA on both is not a strict majority.
+    rows = [row(20.0, 0.6), row(30.0, 0.7), row(40.0, 0.8),
+            row(0.0, 0.0), row(-5.0, -0.1), row(5.0, 0.1)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["seeds_beating_ema_return_and_sharpe"] == 3
+    assert summary["verdict"] == "no edge"
+    # Majority beats EMA on both, but the median Sharpe only ties EMA
+    # (strictly greater required): no edge.
+    rows = [row(50.0, 0.9), row(40.0, 0.8), row(30.0, 0.4),
+            row(20.0, 0.4), row(-20.0, -0.5)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["sharpe"]["median"] == pytest.approx(0.4)
+    assert summary["verdict_criteria"]["median_beats_ema_sharpe"] \
+        is False
+    assert summary["verdict"] == "no edge"
+    # One lucky seed among five: no edge.
+    rows = [row(100.0, 2.0)] + [row(0.0, 0.0)] * 4
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "no edge"
     with pytest.raises(ValueError):
         evaluate_seeds.summarise_seeds([], EMA, BH)
+
+
+def test_format_report_shows_criteria():
+    rows = [dict(seed=i, **row(50.0, sharpe=1.0)) for i in range(3)]
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    report = evaluate_seeds.format_report(rows, summary)
+    assert "Verdict: inconclusive" in report
+    assert "3 seeds" in report
+    assert "[ ] at least 5 seeds" in report
+    assert "[x] median Sharpe beats EMA" in report
 
 
 def test_evaluate_seed_models_with_fake_policies():
@@ -150,7 +198,7 @@ def test_evaluate_seed_models_with_fake_policies():
     assert rows[0]["num_trades"] == 0
     assert rows[1]["num_trades"] == 1
     assert summary["n_seeds"] == 2
-    assert summary["verdict"] in ("edge", "no edge")
+    assert summary["verdict"] == "inconclusive"  # only 2 seeds
     report = evaluate_seeds.format_report(rows, summary)
     assert "Verdict:" in report and "median return" in report
 

@@ -14,9 +14,12 @@ for a position still open at the end), and reports the spread across
 seeds instead of one lucky number.
 
 Verdict rule (explicit, so it cannot be negotiated after seeing the
-numbers): "edge" only if a strict majority of seeds beat EMA 20/50 on
-total return AND the median seed return beats EMA 20/50. Anything else
-is "no edge". No live trading, no orders.
+numbers; brief C3): "inconclusive" with fewer than 5 seeds; "edge"
+only if a strict majority of seeds beat EMA 20/50 on BOTH total return
+and Sharpe AND the median seed beats it on both; otherwise "no edge".
+Beating EMA on return alone is not enough: in a bull period an agent
+that is simply long more often would pass that. No live trading, no
+orders.
 """
 from __future__ import annotations
 
@@ -36,6 +39,10 @@ from trading_ai_project.rl.common import (
 )
 
 SEED_RE = re.compile(r"seed_(\d+)$")
+
+# Below this many seeds no verdict is issued at all (brief C3): with
+# 3 seeds a "strict majority" is 2 lucky runs.
+MIN_SEEDS_FOR_VERDICT = 5
 
 
 def parse_args(argv=None):
@@ -83,34 +90,58 @@ def _median_iqr(values) -> dict:
 
 def summarise_seeds(rows: list[dict], ema_metrics: dict,
                     buy_hold_metrics: dict) -> dict:
-    """Spread across seeds + the explicit verdict rule.
+    """Spread across seeds + the explicit three-state verdict (C3).
 
     ``rows`` are per-seed metric dicts (total_return_pct, sharpe,
-    max_drawdown_pct, num_trades). "edge" requires a strict majority
-    of seeds beating EMA 20/50 on total return AND the median seed
-    return beating EMA 20/50; otherwise "no edge".
+    max_drawdown_pct, num_trades). "inconclusive" below
+    MIN_SEEDS_FOR_VERDICT seeds; "edge" requires a strict majority of
+    seeds beating EMA 20/50 on BOTH total return and Sharpe AND the
+    median seed beating it on both; otherwise "no edge". The
+    per-criterion booleans are returned so the report (and the
+    holdout log) show exactly which criterion failed.
     """
     if not rows:
         raise ValueError("no seed results to summarise")
     returns = [r["total_return_pct"] for r in rows]
+    sharpes = [r["sharpe"] for r in rows]
     ema_ret = ema_metrics["total_return_pct"]
+    ema_sharpe = ema_metrics["sharpe"]
     bh_ret = buy_hold_metrics["total_return_pct"]
     beating_ema = sum(1 for r in returns if r > ema_ret)
+    beating_ema_sharpe = sum(1 for s in sharpes if s > ema_sharpe)
+    beating_ema_both = sum(
+        1 for r in rows
+        if r["total_return_pct"] > ema_ret and r["sharpe"] > ema_sharpe)
     beating_bh = sum(1 for r in returns if r > bh_ret)
     return_stats = _median_iqr(returns)
-    majority = beating_ema * 2 > len(rows)
-    verdict = ("edge" if majority and return_stats["median"] > ema_ret
-               else "no edge")
+    sharpe_stats = _median_iqr(sharpes)
+    criteria = {
+        "enough_seeds": len(rows) >= MIN_SEEDS_FOR_VERDICT,
+        "majority_beats_ema_return_and_sharpe":
+            beating_ema_both * 2 > len(rows),
+        "median_beats_ema_return": return_stats["median"] > ema_ret,
+        "median_beats_ema_sharpe": sharpe_stats["median"] > ema_sharpe,
+    }
+    if not criteria["enough_seeds"]:
+        verdict = "inconclusive"
+    elif all(criteria.values()):
+        verdict = "edge"
+    else:
+        verdict = "no edge"
     return {
         "n_seeds": len(rows),
         "return_pct": return_stats,
-        "sharpe": _median_iqr([r["sharpe"] for r in rows]),
+        "sharpe": sharpe_stats,
         "max_drawdown_pct": _median_iqr(
             [r["max_drawdown_pct"] for r in rows]),
         "seeds_beating_ema": beating_ema,
+        "seeds_beating_ema_sharpe": beating_ema_sharpe,
+        "seeds_beating_ema_return_and_sharpe": beating_ema_both,
         "seeds_beating_buy_and_hold": beating_bh,
         "ema_return_pct": ema_ret,
+        "ema_sharpe": ema_sharpe,
         "buy_and_hold_return_pct": bh_ret,
+        "verdict_criteria": criteria,
         "verdict": verdict,
     }
 
@@ -137,15 +168,29 @@ def format_report(rows: list[dict], summary: dict) -> str:
             f"(IQR {sign}{stats['q1']:.2f}..{sign}{stats['q3']:.2f}{unit})")
     lines.append(
         f"EMA 20/50 return: {summary['ema_return_pct']:+.1f}%  "
+        f"Sharpe: {summary['ema_sharpe']:.2f}  "
         f"buy-and-hold: {summary['buy_and_hold_return_pct']:+.1f}%")
     lines.append(
-        f"seeds beating EMA 20/50: {summary['seeds_beating_ema']}/"
+        f"seeds beating EMA 20/50: return "
+        f"{summary['seeds_beating_ema']}/{summary['n_seeds']}, Sharpe "
+        f"{summary['seeds_beating_ema_sharpe']}/{summary['n_seeds']}, "
+        f"both {summary['seeds_beating_ema_return_and_sharpe']}/"
         f"{summary['n_seeds']}  beating buy-and-hold: "
         f"{summary['seeds_beating_buy_and_hold']}/{summary['n_seeds']}")
+    criteria = summary["verdict_criteria"]
     lines.append(
         f"Verdict: {summary['verdict']} "
-        f"(edge requires a strict majority of seeds AND the median seed "
-        f"to beat EMA 20/50)")
+        f"({summary['n_seeds']} seeds; edge requires >= "
+        f"{MIN_SEEDS_FOR_VERDICT} seeds, a strict majority beating "
+        f"EMA 20/50 on both return and Sharpe, and the median seed "
+        f"beating it on both)")
+    for label, key in (
+            (f"at least {MIN_SEEDS_FOR_VERDICT} seeds", "enough_seeds"),
+            ("strict majority beats EMA on return and Sharpe",
+             "majority_beats_ema_return_and_sharpe"),
+            ("median return beats EMA", "median_beats_ema_return"),
+            ("median Sharpe beats EMA", "median_beats_ema_sharpe")):
+        lines.append(f"  [{'x' if criteria[key] else ' '}] {label}")
     return "\n".join(lines)
 
 
@@ -172,7 +217,7 @@ def main(argv=None) -> int:
     if not discovered:
         print(f"No seed models found under {args.runs_dir}/seed_*/best/"
               f"best_model.zip.\nTrain first, e.g.:\n"
-              f"    python train_ppo.py --seeds 0 1 2 --n-envs 8\n"
+              f"    python train_ppo.py --seeds 0 1 2 3 4 --n-envs 8\n"
               f"or point --runs-dir at the directory train_ppo.py wrote "
               f"to.", file=sys.stderr)
         return 2

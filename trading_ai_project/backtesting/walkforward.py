@@ -384,3 +384,82 @@ def monte_carlo_oos(result: WalkForwardResult, n_sims: int = 2_000,
     return block_bootstrap(
         oos_returns(result), result.initial_balance, n_sims=n_sims,
         block_size=block_size, seed=seed, ruin_threshold=ruin_threshold)
+
+
+def holdout_slice_returns(result: WalkForwardResult,
+                          holdout_start) -> pd.Series:
+    """Per-bar OOS returns on holdout bars only (brief C4).
+
+    Same slicing as holdout_slice_summary: the return earned on the
+    first holdout bar (versus the last dev close) belongs to the
+    holdout; every dev-bar return is excluded, so a Monte Carlo over
+    this series cannot mix already-seen dev years into a holdout
+    number.
+    """
+    start = pd.Timestamp(holdout_start, tz="UTC")
+    returns = oos_returns(result)
+    sliced = returns[returns.index >= start]
+    if sliced.empty:
+        raise ValueError("no out-of-sample bars in the holdout period")
+    return sliced
+
+
+def monte_carlo_holdout(result: WalkForwardResult, holdout_start,
+                        n_sims: int = 2_000, block_size: int = 20,
+                        seed: int = 42,
+                        ruin_threshold: float = 0.5) -> MonteCarloResult:
+    """Circular block bootstrap over holdout-slice returns only."""
+    return block_bootstrap(
+        holdout_slice_returns(result, holdout_start),
+        result.initial_balance, n_sims=n_sims, block_size=block_size,
+        seed=seed, ruin_threshold=ruin_threshold)
+
+
+def _monte_carlo_dict(mc: MonteCarloResult) -> dict:
+    return {
+        "n_sims": mc.n_sims,
+        "final_equity_percentiles": mc.final_equity_percentiles,
+        "max_drawdown_percentiles": mc.max_drawdown_percentiles,
+        "prob_loss": mc.prob_loss,
+        "prob_ruin": mc.prob_ruin,
+    }
+
+
+def holdout_log_metrics(result: WalkForwardResult, holdout_start,
+                        periods_per_year: int,
+                        mc_full: MonteCarloResult | None = None,
+                        mc_sims: int = 2_000, mc_block_size: int = 20,
+                        mc_seed: int = 42) -> dict:
+    """Metrics dict for runs/holdout_log.jsonl (brief C4).
+
+    Holdout-only numbers live under "holdout" /
+    "monte_carlo_holdout_only"; anything spanning the dev folds as
+    well is labelled dev+holdout in its key, so the log can never
+    present a dev-contaminated Monte Carlo as a holdout result. The
+    holdout-only MC is computed here from the holdout slice; the
+    full-curve MC (already run for display) is stored only under its
+    dev+holdout key. If the holdout slice is still too short for the
+    bootstrap, that is recorded as skipped instead of failing after
+    the holdout has already been looked at.
+    """
+    metrics = {
+        "holdout": holdout_slice_summary(result, holdout_start,
+                                         periods_per_year),
+        "oos_full_dev_plus_holdout": result.oos_summary,
+    }
+    if mc_full is not None:
+        metrics["monte_carlo_oos_full_dev_plus_holdout"] = \
+            _monte_carlo_dict(mc_full)
+        try:
+            metrics["monte_carlo_holdout_only"] = _monte_carlo_dict(
+                monte_carlo_holdout(result, holdout_start,
+                                    n_sims=mc_sims,
+                                    block_size=mc_block_size,
+                                    seed=mc_seed))
+        except ValueError as exc:
+            metrics["monte_carlo_holdout_only"] = {
+                "skipped": str(exc),
+                "n_holdout_returns": int(len(holdout_slice_returns(
+                    result, holdout_start))),
+            }
+    return metrics

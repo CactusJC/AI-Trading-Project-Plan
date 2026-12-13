@@ -2,9 +2,10 @@
 import io
 import json
 import zipfile
-from datetime import date
+from datetime import date, timedelta
 from urllib.error import HTTPError
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -130,3 +131,70 @@ def test_holdout_slice_summary_isolates_holdout():
     m = holdout_slice_summary(result, HOLDOUT_START, 365)
     assert m["strategy"]["total_return_pct"] == pytest.approx(0.0)
     assert m["buy_and_hold"]["total_return_pct"] == pytest.approx(10.0)
+
+
+def _synthetic_result(dev_returns, holdout_returns):
+    """WalkForwardResult with known dev vs holdout bar returns.
+
+    Purely synthetic: no real holdout data is touched (brief C4).
+    """
+    from trading_ai_project.backtesting.walkforward import WalkForwardResult
+    rets = list(dev_returns) + list(holdout_returns)
+    end = date(2026, 1, 1) + timedelta(days=len(holdout_returns) - 1)
+    idx = pd.date_range(end=end, periods=len(rets) + 1,
+                        freq="1D", tz="UTC")
+    # Last len(holdout_returns) bars are 2026-01-01 onwards.
+    equity = pd.Series(10_000 * np.cumprod([1.0] + [1 + r for r in rets]),
+                       index=idx)
+    return WalkForwardResult(
+        folds=[], oos_equity=equity, oos_benchmark_equity=equity.copy(),
+        oos_summary={"total_return_pct": 999.0},
+        oos_benchmark_summary={}, initial_balance=10_000)
+
+
+def test_holdout_slice_returns_excludes_dev():
+    from trading_ai_project.backtesting.walkforward import holdout_slice_returns
+    result = _synthetic_result([0.10] * 50, [0.01, -0.02, 0.03])
+    sliced = holdout_slice_returns(result, HOLDOUT_START)
+    assert len(sliced) == 3
+    assert sliced.index.min() >= pd.Timestamp(HOLDOUT_START, tz="UTC")
+    assert list(sliced.round(6)) == [0.01, -0.02, 0.03]
+
+
+def test_holdout_log_metrics_separates_mc():
+    from trading_ai_project.backtesting.walkforward import holdout_log_metrics, monte_carlo_oos
+    # Dev doubles repeatedly, holdout is flat: a dev-contaminated MC
+    # would show large gains, the holdout-only MC must not.
+    result = _synthetic_result([0.02] * 200, [0.0] * 100)
+    mc_full = monte_carlo_oos(result, n_sims=200, block_size=20, seed=1)
+    metrics = holdout_log_metrics(result, HOLDOUT_START, 365,
+                                  mc_full=mc_full, mc_sims=200,
+                                  mc_block_size=20, mc_seed=1)
+    assert "monte_carlo_oos" not in metrics  # old ambiguous key gone
+    holdout_mc = metrics["monte_carlo_holdout_only"]
+    full_mc = metrics["monte_carlo_oos_full_dev_plus_holdout"]
+    assert holdout_mc["final_equity_percentiles"][50] == \
+        pytest.approx(10_000.0)
+    assert holdout_mc["prob_loss"] == 0.0
+    assert full_mc["final_equity_percentiles"][50] > 10_000.0
+    assert metrics["holdout"]["strategy"]["total_return_pct"] == \
+        pytest.approx(0.0)
+    assert metrics["oos_full_dev_plus_holdout"] == \
+        {"total_return_pct": 999.0}
+    # No MC requested: no MC keys at all.
+    metrics = holdout_log_metrics(result, HOLDOUT_START, 365)
+    assert not any(k.startswith("monte_carlo") for k in metrics)
+
+
+def test_holdout_log_metrics_short_slice_skips_mc():
+    from trading_ai_project.backtesting.walkforward import holdout_log_metrics, monte_carlo_oos
+    # Only 10 holdout bars: bootstrap needs >= 2*block returns. The
+    # log records the skip instead of crashing after the peek.
+    result = _synthetic_result([0.01] * 200, [0.01] * 10)
+    mc_full = monte_carlo_oos(result, n_sims=50, block_size=20, seed=1)
+    metrics = holdout_log_metrics(result, HOLDOUT_START, 365,
+                                  mc_full=mc_full, mc_sims=50,
+                                  mc_block_size=20, mc_seed=1)
+    skipped = metrics["monte_carlo_holdout_only"]
+    assert "skipped" in skipped
+    assert skipped["n_holdout_returns"] == 10
