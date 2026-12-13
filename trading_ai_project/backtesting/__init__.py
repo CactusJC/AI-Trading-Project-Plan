@@ -3,18 +3,25 @@
 Kept dependency-light (numpy/pandas only) so it runs without TA-Lib,
 PyTorch or Stable-Baselines3.
 """
-from .data import download_klines, parse_klines_csv, validate_ohlcv
+from .data import (
+    DEV_END, DEV_START, HOLDOUT_START, append_holdout_log, download_klines,
+    last_complete_month_end, parse_klines_csv, resolve_data_end,
+    validate_ohlcv,
+)
 from .engine import BacktestResult, buy_and_hold, ema_crossover_signal, run_backtest
 from .metrics import format_summary, max_drawdown, summarise
 from .montecarlo import MonteCarloResult, block_bootstrap, format_monte_carlo
 from .walkforward import (
-    Fold, WalkForwardResult, format_walk_forward, walk_forward,
+    Fold, WalkForwardResult, format_walk_forward, holdout_slice_summary,
+    walk_forward,
 )
 
 __all__ = [
+    "DEV_END", "DEV_START", "HOLDOUT_START",
     "BacktestResult", "Fold", "MonteCarloResult", "WalkForwardResult",
-    "block_bootstrap", "buy_and_hold", "download_klines",
+    "append_holdout_log", "block_bootstrap", "buy_and_hold",
+    "download_klines", "last_complete_month_end", "resolve_data_end",
     "ema_crossover_signal", "format_monte_carlo", "format_summary",
-    "format_walk_forward", "max_drawdown", "parse_klines_csv", "run_backtest",
+    "format_walk_forward", "holdout_slice_summary", "max_drawdown", "parse_klines_csv", "run_backtest",
     "summarise", "validate_ohlcv", "walk_forward",
 ]

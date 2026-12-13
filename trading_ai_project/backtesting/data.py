@@ -8,16 +8,69 @@ reproducible. Files are cached on disk so repeat runs work offline.
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import numpy as np
 import pandas as pd
 
 BASE_URL = "https://data.binance.vision/data/spot/monthly/klines"
+
+# Holdout discipline (brief A1): development data ends 2025-12-31. Anything
+# from 2026-01-01 on is a fresh holdout that may only be loaded through an
+# explicit --holdout flag, and every such run is logged. The 2025 test slice
+# has already been looked at, so it no longer counts as a clean test.
+DEV_START = date(2020, 1, 1)
+DEV_END = date(2025, 12, 31)
+HOLDOUT_START = date(2026, 1, 1)
+HOLDOUT_LOG = Path("runs/holdout_log.jsonl")
+
+
+def last_complete_month_end(today: date | None = None) -> date:
+    """Last day of the most recent fully published month.
+
+    Binance monthly archives for a month appear after that month ends, so
+    the safe default end is the end of last month, never a partial month.
+    """
+    today = today or date.today()
+    return today.replace(day=1) - timedelta(days=1)
+
+
+def resolve_data_end(end: date | None, holdout: bool = False,
+                     today: date | None = None) -> tuple[date, bool]:
+    """Resolve a requested end date under holdout discipline.
+
+    Returns (end, clamped). Without ``holdout`` the end is clamped to
+    DEV_END so holdout bars can never leak into a dev run through a
+    default or an over-eager --end. With ``holdout`` the default end is
+    the last complete month.
+    """
+    if holdout:
+        resolved = end or last_complete_month_end(today)
+        if resolved < HOLDOUT_START:
+            raise ValueError(
+                f"holdout end {resolved} is before holdout start "
+                f"{HOLDOUT_START}; nothing to evaluate")
+        return resolved, False
+    resolved = end or DEV_END
+    if resolved > DEV_END:
+        return DEV_END, True
+    return resolved, False
+
+
+def append_holdout_log(entry: dict, path: str | Path = HOLDOUT_LOG) -> Path:
+    """Append one holdout run to the JSONL log so peeking stays visible."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"timestamp": datetime.now(timezone.utc).isoformat(), **entry}
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, default=str) + "\n")
+    return path
 COLUMNS = [
     "open_time", "open", "high", "low", "close", "volume", "close_time",
     "quote_volume", "trades", "taker_buy_base", "taker_buy_quote", "ignore",
@@ -101,9 +154,20 @@ def _months(start: date, end: date):
 
 
 def download_klines(symbol: str = "BTCUSDT", interval: str = "1d",
-                    start: date = date(2020, 1, 1), end: date = date(2025, 12, 31),
-                    cache_dir: str | Path = "data/cache") -> tuple[pd.DataFrame, DataQuality]:
-    """Download (or load from cache) monthly klines and return validated OHLCV."""
+                    start: date = DEV_START, end: date | None = None,
+                    cache_dir: str | Path = "data/cache",
+                    holdout: bool = False) -> tuple[pd.DataFrame, DataQuality]:
+    """Download (or load from cache) monthly klines and return validated OHLCV.
+
+    ``end=None`` means the last complete month, clamped to DEV_END unless
+    ``holdout=True`` — holdout data is unreachable by default. A month that
+    Binance has not published yet (HTTP 404) is skipped with a warning and
+    the data simply ends at the last available complete month.
+    """
+    end, clamped = resolve_data_end(end, holdout=holdout)
+    if clamped:
+        print(f"WARNING: end clamped to {DEV_END} (dev data); pass "
+              f"--holdout to load {HOLDOUT_START}+ data explicitly.")
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
     frames = []
@@ -112,11 +176,22 @@ def download_klines(symbol: str = "BTCUSDT", interval: str = "1d",
         path = cache / name
         if not path.exists():
             url = f"{BASE_URL}/{symbol}/{interval}/{name}"
-            with urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed Binance host
-                path.write_bytes(resp.read())
+            try:
+                with urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed Binance host
+                    path.write_bytes(resp.read())
+            except HTTPError as exc:
+                if exc.code == 404:
+                    print(f"WARNING: {name} not published yet (404); "
+                          f"ending data at the last available month.")
+                    continue
+                raise
         with zipfile.ZipFile(path) as zf:
             csv_name = zf.namelist()[0]
             frames.append(parse_klines_csv(zf.read(csv_name)))
+    if not frames:
+        raise ValueError(
+            f"no kline data available for {symbol} {interval} "
+            f"{start}..{end} (all months missing/unpublished)")
     df = pd.concat(frames, ignore_index=True)
     # Upper bound exclusive: end is inclusive as a date, so keep bars
     # strictly before midnight after end (not the next day's first bar).

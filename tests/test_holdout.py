@@ -1,0 +1,131 @@
+"""Holdout discipline tests (brief A1). Offline, synthetic, no torch."""
+import io
+import json
+import zipfile
+from datetime import date
+from urllib.error import HTTPError
+
+import pandas as pd
+import pytest
+
+from trading_ai_project.backtesting import data as data_mod
+from trading_ai_project.backtesting.data import (
+    DEV_END, HOLDOUT_START, append_holdout_log, download_klines,
+    last_complete_month_end, resolve_data_end,
+)
+
+
+def test_dev_and_holdout_do_not_overlap():
+    assert DEV_END < HOLDOUT_START
+    assert (HOLDOUT_START - DEV_END).days == 1
+
+
+def test_last_complete_month_end():
+    assert last_complete_month_end(date(2026, 12, 13)) == date(2026, 11, 30)
+    assert last_complete_month_end(date(2026, 1, 1)) == date(2025, 12, 31)
+    assert last_complete_month_end(date(2026, 3, 15)) == date(2026, 2, 28)
+
+
+def test_dev_end_clamped_without_holdout():
+    # Default and over-eager explicit ends both stay in dev territory.
+    assert resolve_data_end(None, holdout=False) == (DEV_END, False)
+    end, clamped = resolve_data_end(date(2026, 6, 30), holdout=False)
+    assert end == DEV_END and clamped
+
+
+def test_holdout_end_defaults_to_last_complete_month():
+    end, clamped = resolve_data_end(None, holdout=True,
+                                    today=date(2026, 12, 13))
+    assert end == date(2026, 11, 30) and not clamped
+    with pytest.raises(ValueError):
+        resolve_data_end(date(2025, 12, 31), holdout=True)
+
+
+def _zip_bytes(rows):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("x.csv", "\n".join(rows))
+    return buf.getvalue()
+
+
+def _row(ts_ms, price=100.0):
+    return f"{ts_ms},{price},{price},{price},{price},1.0,{ts_ms},0,0,0,0,0"
+
+
+def test_unpublished_month_404_is_skipped(monkeypatch, tmp_path):
+    jan26 = int(pd.Timestamp("2026-01-01", tz="UTC").timestamp() * 1000)
+    feb26 = int(pd.Timestamp("2026-02-01", tz="UTC").timestamp() * 1000)
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return _zip_bytes([_row(jan26), _row(jan26 + 86_400_000)])
+
+    def fake_urlopen(url, timeout=60):
+        if "2026-02" in url:
+            raise HTTPError(url, 404, "not found", None, None)
+        return Resp()
+
+    monkeypatch.setattr(data_mod, "urlopen", fake_urlopen)
+    df, quality = download_klines(
+        "BTCUSDT", "1d", date(2026, 1, 1), date(2026, 2, 28),
+        cache_dir=tmp_path, holdout=True)
+    assert quality.rows == 2
+    assert quality.end < pd.Timestamp("2026-02-01", tz="UTC")
+
+
+def test_dev_download_never_requests_holdout_months(monkeypatch, tmp_path):
+    requested = []
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            ts = int(pd.Timestamp("2025-12-01", tz="UTC").timestamp() * 1000)
+            return _zip_bytes([_row(ts)])
+
+    def fake_urlopen(url, timeout=60):
+        requested.append(url)
+        return Resp()
+
+    monkeypatch.setattr(data_mod, "urlopen", fake_urlopen)
+    # Even asking for 2026 explicitly must clamp in dev mode.
+    download_klines("BTCUSDT", "1d", date(2025, 12, 1), date(2026, 6, 30),
+                    cache_dir=tmp_path, holdout=False)
+    assert requested and all("2026" not in u for u in requested)
+
+
+def test_holdout_log_appended(tmp_path):
+    path = tmp_path / "runs" / "holdout_log.jsonl"
+    append_holdout_log({"script": "evaluate_ppo.py", "model": "m.zip",
+                        "metrics": {"agent": {"sharpe": 0.5}}}, path=path)
+    append_holdout_log({"script": "walkforward.py"}, path=path)
+    lines = path.read_text().strip().splitlines()
+    assert len(lines) == 2
+    first = json.loads(lines[0])
+    assert first["model"] == "m.zip" and "timestamp" in first
+
+
+def test_holdout_slice_summary_isolates_holdout():
+    import numpy as np
+    from trading_ai_project.backtesting.walkforward import (
+        WalkForwardResult, holdout_slice_summary)
+    idx = pd.date_range("2025-12-30", periods=5, freq="1D", tz="UTC")
+    # Dev part doubles, holdout part is flat: holdout return must be 0%.
+    equity = pd.Series([10_000, 20_000, 20_000, 20_000, 20_000], index=idx)
+    bench = pd.Series([10_000, 10_000, 11_000, 11_000, 11_000], index=idx)
+    result = WalkForwardResult(
+        folds=[], oos_equity=equity, oos_benchmark_equity=bench,
+        oos_summary={}, oos_benchmark_summary={}, initial_balance=10_000)
+    m = holdout_slice_summary(result, HOLDOUT_START, 365)
+    assert m["strategy"]["total_return_pct"] == pytest.approx(0.0)
+    assert m["buy_and_hold"]["total_return_pct"] == pytest.approx(10.0)

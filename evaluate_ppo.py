@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 from trading_ai_project.backtesting import (
-    ema_crossover_signal, format_summary, run_backtest, summarise)
+    HOLDOUT_START, append_holdout_log, ema_crossover_signal,
+    format_summary, run_backtest, summarise)
 from trading_ai_project.backtesting.engine import BacktestResult
 from trading_ai_project.rl.common import (
     INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series)
@@ -38,7 +39,14 @@ def parse_args(argv=None):
     ap.add_argument("--symbol", default="BTCUSDT")
     ap.add_argument("--interval", default="15m", choices=INTERVALS)
     ap.add_argument("--start", default="2020-01-01")
-    ap.add_argument("--end", default="2025-12-31")
+    ap.add_argument("--end", default=None,
+                    help="default: 2025-12-31 (dev) or last complete "
+                         "month with --holdout; dev end is clamped to "
+                         "2025-12-31")
+    ap.add_argument("--holdout", action="store_true",
+                    help="evaluate on the fresh 2026+ holdout instead of "
+                         "the dev test slice; the run is logged to "
+                         "runs/holdout_log.jsonl")
     ap.add_argument("--fee-bps", type=float, default=10.0)
     ap.add_argument("--slippage-bps", type=float, default=5.0)
     ap.add_argument("--allow-short", action="store_true",
@@ -120,9 +128,23 @@ def main(argv=None) -> None:
         sys.exit("stable-baselines3 not installed. Install with:\n"
                  "    pip install -r requirements-rl.txt")
     df = load_data(args.symbol, args.interval, args.start, args.end,
-                   args.cache_dir)
-    _train, _val, test_df = split_time_series(df)
-    print(f"\nEvaluating on untouched test slice: {len(test_df)} bars")
+                   args.cache_dir, holdout=args.holdout)
+    if args.holdout:
+        # Holdout bars only, preceded by WARMUP_BARS of dev history so the
+        # feature warm-up does not eat holdout bars. The policy curve then
+        # starts exactly at the holdout start.
+        holdout_mask = df["timestamp"] >= pd.Timestamp(HOLDOUT_START, tz="UTC")
+        if not holdout_mask.any():
+            sys.exit("No holdout bars loaded; is a complete 2026 month "
+                     "published yet?")
+        first = int(holdout_mask.idxmax())
+        test_df = df.iloc[max(0, first - WARMUP_BARS):].reset_index(drop=True)
+        print(f"\nEvaluating on HOLDOUT {HOLDOUT_START}.."
+              f"{test_df['timestamp'].iloc[-1].date()}: "
+              f"{int(holdout_mask.sum())} bars (run will be logged)")
+    else:
+        _train, _val, test_df = split_time_series(df)
+        print(f"\nEvaluating on untouched test slice: {len(test_df)} bars")
 
     model = PPO.load(args.model, device="cpu")
     equity, info = run_policy(model, test_df, args)
@@ -147,6 +169,16 @@ def main(argv=None) -> None:
                      args.window_days * bars_per_day)
     print("\nReminder: one test period, one seed. Compare across seeds "
           "and periods before believing any of this.")
+    if args.holdout:
+        log_path = append_holdout_log({
+            "script": "evaluate_ppo.py", "model": args.model,
+            "symbol": args.symbol, "interval": args.interval,
+            "args": vars(args),
+            "metrics": {"agent": agent_metrics,
+                        "buy_and_hold": summarise(benchmark, ppy),
+                        "ema_20_50": summarise(ema_result, ppy)},
+        })
+        print(f"Holdout run logged to {log_path}")
 
 
 if __name__ == "__main__":

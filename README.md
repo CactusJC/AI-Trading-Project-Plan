@@ -205,6 +205,23 @@ fixes uit PR #17 en crasht bij het opzetten van de validatie-env.
   parallelle envs (standaard elke 50k, dus ~20 validatie-evaluaties per
   1M-step-run). Het script waarschuwt als er minder dan 3 evaluaties passen.
 
+## Holdout discipline (2026)
+
+Development data is **2020-01-01 .. 2025-12-31**. The 2025 test slice has
+already been looked at, so it is no longer a clean test. Everything from
+**2026-01-01** on is a fresh holdout:
+
+- Without an explicit `--holdout` flag, holdout data is never loaded: the
+  data end is clamped to 2025-12-31 in the loader, even if you pass a later
+  `--end`.
+- `python evaluate_ppo.py --model <zip> --holdout` evaluates on 2026 bars
+  up to the last complete month; `python walkforward.py --holdout` extends
+  the walk-forward into 2026. A month Binance has not published yet (404)
+  is skipped with a warning.
+- Every holdout run is appended to `runs/holdout_log.jsonl` (timestamp,
+  model/args, metrics) so peeking stays visible. Treat each look as spent:
+  the more often you check the holdout, the less it proves.
+
 ## Tests
 
 ```bash
@@ -215,5 +232,7 @@ Covers the data parser/validator, no-lookahead execution, fee/slippage
 accounting, metrics, Monte Carlo determinism, walk-forward fold
 boundaries, parameter-selection isolation and OOS chaining, and the RL
 env (feature causality/normalisation, cost accounting, reward correctness,
-episode termination). RL env tests need only gymnasium+numpy+pandas, no
+episode termination), and holdout discipline (dev/holdout
+non-overlap, end clamping, unpublished-month 404, holdout logging).
+RL env tests need only gymnasium+numpy+pandas, no
 torch.
