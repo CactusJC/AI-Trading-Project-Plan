@@ -4,9 +4,12 @@ import pandas as pd
 import pytest
 
 from trading_ai_project.backtesting import (
-    ema_crossover_signal, ema_warmup_bars, run_backtest, walk_forward)
-from trading_ai_project.backtesting.walkforward import _evaluate_window
-from trading_ai_project.backtesting.walkforward import format_walk_forward
+    ema_crossover_signal,
+    ema_warmup_bars,
+    run_backtest,
+    walk_forward,
+)
+from trading_ai_project.backtesting.walkforward import _evaluate_window, format_walk_forward
 
 
 def make_df(closes):

@@ -189,8 +189,8 @@ from the same Binance public archive and is cached.
 - No live trading, no API keys, no orders anywhere in this code. Do not
   connect a trained model to real money based on a backtest.
 
-The original agent (`trading_ai_project/env/gym_env.py`, `train_agent.py`,
-`evaluate_agent.py`, `backtest.py`) is kept for reference; its
+The original agent now lives under `legacy/` (see `legacy/README.md`)
+and is kept for reference only; its
 unnormalised observations, raw-currency reward, negligible slippage and
 TA-Lib dependency are why the new env exists.
 

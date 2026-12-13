@@ -15,8 +15,14 @@ import argparse
 from datetime import date
 
 from trading_ai_project.backtesting import (
-    block_bootstrap, buy_and_hold, download_klines, ema_crossover_signal,
-    format_monte_carlo, format_summary, run_backtest, summarise,
+    block_bootstrap,
+    buy_and_hold,
+    download_klines,
+    ema_crossover_signal,
+    format_monte_carlo,
+    format_summary,
+    run_backtest,
+    summarise,
 )
 
 PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}

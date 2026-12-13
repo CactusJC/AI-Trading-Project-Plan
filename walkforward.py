@@ -20,9 +20,15 @@ import argparse
 from datetime import date
 
 from trading_ai_project.backtesting import (
-    HOLDOUT_START, append_holdout_log, download_klines, format_monte_carlo)
+    HOLDOUT_START,
+    append_holdout_log,
+    download_klines,
+    format_monte_carlo,
+)
 from trading_ai_project.backtesting.walkforward import (
-    format_walk_forward, holdout_slice_summary, monte_carlo_oos,
+    format_walk_forward,
+    holdout_slice_summary,
+    monte_carlo_oos,
     walk_forward,
 )
 

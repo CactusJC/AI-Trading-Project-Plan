@@ -7,8 +7,13 @@ import pandas as pd
 import pytest
 
 from trading_ai_project.backtesting import (
-    block_bootstrap, format_monte_carlo, monte_carlo_oos, oos_returns,
-    walk_forward)
+    block_bootstrap,
+    format_monte_carlo,
+    monte_carlo_oos,
+    oos_returns,
+    walk_forward,
+)
+
 
 def trending_df(n=900, seed=7):
     rng = np.random.default_rng(seed)

@@ -4,8 +4,15 @@ import pandas as pd
 import pytest
 
 from trading_ai_project.backtesting import (
-    block_bootstrap, buy_and_hold, download_klines, ema_crossover_signal,
-    max_drawdown, parse_klines_csv, run_backtest, summarise, validate_ohlcv,
+    block_bootstrap,
+    buy_and_hold,
+    download_klines,
+    ema_crossover_signal,
+    max_drawdown,
+    parse_klines_csv,
+    run_backtest,
+    summarise,
+    validate_ohlcv,
 )
 
 

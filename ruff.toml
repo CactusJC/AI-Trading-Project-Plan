@@ -1,0 +1,11 @@
+# Ruff config for the current (non-legacy) code. Legacy code under legacy/
+# is excluded: it is kept for reference and not maintained.
+target-version = "py312"
+line-length = 100
+extend-exclude = ["legacy"]
+
+[lint]
+select = ["E", "F", "W", "I"]
+ignore = [
+    "E501",  # long lines: existing code wraps prose/comments manually
+]
