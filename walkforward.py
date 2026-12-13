@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Walk-forward / out-of-sample test of the EMA crossover.
+
+Parameters are re-chosen on each rolling train window and judged only on
+the following test window, so the result shows what the strategy would
+have done without seeing the future. Compare with the in-sample numbers
+from backtest_montecarlo.py: a big gap means overfitting.
+
+Examples:
+    python walkforward.py                          # BTCUSDT 1d, 2020-2025
+    python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
+
+Data comes from data.binance.vision (no API key). Research tooling, not
+financial advice; past performance does not predict future results.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import date
+
+from trading_ai_project.backtesting import download_klines
+from trading_ai_project.backtesting.walkforward import (
+    format_walk_forward, walk_forward,
+)
+
+PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--symbol", default="BTCUSDT")
+    ap.add_argument("--interval", default="1d", choices=sorted(PERIODS_PER_YEAR))
+    ap.add_argument("--start", default="2020-01-01")
+    ap.add_argument("--end", default="2025-12-31")
+    ap.add_argument("--train-bars", type=int, default=730,
+                    help="train window in bars (default 730 = 2y of daily)")
+    ap.add_argument("--test-bars", type=int, default=182,
+                    help="test window in bars (default 182 = ~6mo of daily)")
+    ap.add_argument("--initial", type=float, default=10_000.0)
+    ap.add_argument("--fee-bps", type=float, default=10.0, help="fee per side, bps")
+    ap.add_argument("--slippage-bps", type=float, default=5.0)
+    ap.add_argument("--cache-dir", default="data/cache")
+    ap.add_argument("--plot", default=None, help="optional PNG path for OOS curves")
+    args = ap.parse_args()
+
+    df, quality = download_klines(
+        args.symbol, args.interval,
+        date.fromisoformat(args.start), date.fromisoformat(args.end),
+        cache_dir=args.cache_dir,
+    )
+    print(f"Data: {args.symbol} {args.interval}, {quality.rows} bars, "
+          f"{quality.start.date()} .. {quality.end.date()}, "
+          f"missing bars: {quality.missing_bars}")
+    print(f"Walk-forward: train {args.train_bars} bars, "
+          f"test {args.test_bars} bars, EMA grid fast 5/10/20/30 x "
+          f"slow 30/50/100/200, chosen on train Sharpe\n")
+
+    result = walk_forward(
+        df, train_bars=args.train_bars, test_bars=args.test_bars,
+        initial_balance=args.initial, fee_bps=args.fee_bps,
+        slippage_bps=args.slippage_bps,
+        periods_per_year=PERIODS_PER_YEAR[args.interval],
+    )
+    print(format_walk_forward(result))
+
+    if args.plot:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(12, 5))
+        ax.plot(result.oos_equity.index, result.oos_equity.values,
+                label="Strategy (out-of-sample)")
+        ax.plot(result.oos_benchmark_equity.index,
+                result.oos_benchmark_equity.values, label="Buy and hold")
+        for fold in result.folds[1:]:
+            ax.axvline(fold.test_start, color="grey", alpha=0.3, linewidth=0.8)
+        ax.set_yscale("log")
+        ax.set_ylabel("Equity (log scale)")
+        ax.set_title("Walk-forward out-of-sample equity (vertical lines = folds)")
+        ax.legend()
+        ax.grid(alpha=0.3)
+        fig.tight_layout()
+        fig.savefig(args.plot, dpi=120)
+        print(f"\nPlot saved to {args.plot}")
+
+
+if __name__ == "__main__":
+    main()

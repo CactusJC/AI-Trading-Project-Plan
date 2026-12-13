@@ -66,6 +66,55 @@ still brutal) drawdown. Parameter choice matters a lot (EMA 10/30 ended at
 132,141; EMA 50/200 at 115,512), which is exactly why single backtests
 should not be trusted without out-of-sample testing.
 
+## Walk-forward / out-of-sample testing
+
+```bash
+python walkforward.py                        # BTCUSDT 1d, 2020-2025
+python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
+```
+
+Rolling folds of 2 years train / ~6 months test. In each fold the EMA
+parameters are chosen from a small grid (fast 5/10/20/30 × slow
+30/50/100/200) by train Sharpe **only**, then judged on the following test
+window. Warm-up bars before each test window only feed the indicator; no
+warm-up trades are counted. Test windows are chained into one
+out-of-sample (OOS) equity curve, compared with buy-and-hold over the same
+windows.
+
+### Walk-forward results (BTCUSDT 1d, OOS 2021-12-31 – 2025-12-31)
+
+| Test window | Chosen EMA | Strategy | Buy & hold |
+|---|---|---|---|
+| 2022 H1 | 10/30 | −26.6% | −57.8% |
+| 2022 H2 | 5/100 | +0.0% (flat) | −16.8% |
+| 2023 H1 | 20/200 | +33.9% | +82.5% |
+| 2023 H2 | 30/200 | +24.9% | +39.4% |
+| 2024 H1 | 30/200 | +44.5% | +44.5% |
+| 2024 H2 | 10/200 | +6.3% | +54.8% |
+| 2025 H1 | 10/30 | +6.0% | +11.3% |
+| 2025 H2 | 10/30 | −5.5% | −18.7% |
+
+Chained OOS: **10,000 → 18,911 (+89.1%)**, Sharpe 0.62, max drawdown
+−43.4%, 18 trades, 33% win rate — versus buy-and-hold **18,105 (+81.1%)**,
+Sharpe 0.56, max drawdown −67.0% over the same windows.
+
+Honest interpretation:
+
+- The OOS edge is small and comes almost entirely from *avoiding* the 2022
+  bear market. In rising windows the strategy consistently lagged
+  buy-and-hold (it sits out part of every rally).
+- Parameters changed in 5 of 8 fold transitions (5 distinct pairs) — the
+  "optimal" EMA is unstable, a classic overfitting signal. Train Sharpe
+  ratios up to 2.0 collapsed to 0.62 out-of-sample.
+- Re-optimising barely helped: fixed EMA 20/50 over the same OOS windows
+  ended at 17,997 (+80.0%, Sharpe 0.59, max drawdown −42.3%). Most of the
+  value is "trend filter + sit out crashes", not parameter tuning.
+- Compare with the in-sample 2020–2025 run above (+848%): that number
+  includes the 2020–2021 bull market the walk-forward never got to trade
+  out-of-sample, and parameters effectively chosen with hindsight. The OOS
+  +89% over four years is the more believable figure — and it still comes
+  with a −43% drawdown.
+
 ## RL agent (existing)
 
 The original PPO agent lives in `trading_ai_project/env/gym_env.py` with
@@ -87,8 +136,9 @@ future RL policy — before trusting it.
 ## Tests
 
 ```bash
-python -m pytest tests/test_backtesting.py -q   # no network needed
+python -m pytest tests/ -q   # no network needed
 ```
 
 Covers the data parser/validator, no-lookahead execution, fee/slippage
-accounting, metrics and Monte Carlo determinism.
+accounting, metrics, Monte Carlo determinism, and walk-forward fold
+boundaries, parameter-selection isolation and OOS chaining.
