@@ -21,7 +21,7 @@ from datetime import date
 from trading_ai_project.backtesting import (
     HOLDOUT_START, append_holdout_log, download_klines)
 from trading_ai_project.backtesting.walkforward import (
-    format_walk_forward, walk_forward,
+    format_walk_forward, holdout_slice_summary, walk_forward,
 )
 
 PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}
@@ -75,11 +75,21 @@ def main() -> None:
     )
     print(format_walk_forward(result))
     if args.holdout:
+        # Log holdout-only metrics: the full OOS summary mixes the
+        # already-seen dev folds with the fresh holdout.
+        holdout_metrics = holdout_slice_summary(
+            result, HOLDOUT_START, PERIODS_PER_YEAR[args.interval])
+        hs = holdout_metrics["strategy"]
+        print(f"\nHoldout only ({HOLDOUT_START}..): "
+              f"{hs['total_return_pct']:+.1f}%, Sharpe {hs['sharpe']:.2f}, "
+              f"max drawdown -{hs['max_drawdown_pct']:.1f}% "
+              f"(buy & hold "
+              f"{holdout_metrics['buy_and_hold']['total_return_pct']:+.1f}%)")
         log_path = append_holdout_log({
             "script": "walkforward.py", "symbol": args.symbol,
             "interval": args.interval, "args": vars(args),
-            "metrics": {"oos": result.oos_summary,
-                        "buy_and_hold": result.oos_benchmark_summary},
+            "metrics": {"holdout": holdout_metrics,
+                        "oos_full_dev_plus_holdout": result.oos_summary},
         })
         print(f"Holdout run logged to {log_path}")
 

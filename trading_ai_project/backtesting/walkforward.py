@@ -228,3 +228,34 @@ def format_walk_forward(result: WalkForwardResult) -> str:
         f"(frequent switching = overfitting signal)",
     ]
     return "\n".join(lines)
+
+
+def holdout_slice_summary(result: WalkForwardResult, holdout_start,
+                          periods_per_year: int) -> dict:
+    """Metrics for the holdout portion of the OOS curves only.
+
+    The chained OOS curve spans dev folds too; logging its summary as a
+    holdout result would mix already-seen years with the fresh holdout.
+    Slice both curves from the last bar before ``holdout_start`` (so the
+    first holdout return is included), rebase to the initial balance, and
+    summarise that span alone.
+    """
+    start = pd.Timestamp(holdout_start, tz="UTC")
+
+    def sliced(equity: pd.Series) -> pd.Series:
+        before = equity[equity.index < start]
+        part = equity[equity.index >= start]
+        if part.empty:
+            raise ValueError("no out-of-sample bars in the holdout period")
+        if not before.empty:
+            part = pd.concat([before.iloc[[-1]], part])
+        return part / part.iloc[0] * result.initial_balance
+
+    return {
+        "strategy": summarise(
+            BacktestResult(sliced(result.oos_equity), [],
+                           result.initial_balance), periods_per_year),
+        "buy_and_hold": summarise(
+            BacktestResult(sliced(result.oos_benchmark_equity), [],
+                           result.initial_balance), periods_per_year),
+    }

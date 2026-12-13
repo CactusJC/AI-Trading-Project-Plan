@@ -113,3 +113,19 @@ def test_holdout_log_appended(tmp_path):
     assert len(lines) == 2
     first = json.loads(lines[0])
     assert first["model"] == "m.zip" and "timestamp" in first
+
+
+def test_holdout_slice_summary_isolates_holdout():
+    import numpy as np
+    from trading_ai_project.backtesting.walkforward import (
+        WalkForwardResult, holdout_slice_summary)
+    idx = pd.date_range("2025-12-30", periods=5, freq="1D", tz="UTC")
+    # Dev part doubles, holdout part is flat: holdout return must be 0%.
+    equity = pd.Series([10_000, 20_000, 20_000, 20_000, 20_000], index=idx)
+    bench = pd.Series([10_000, 10_000, 11_000, 11_000, 11_000], index=idx)
+    result = WalkForwardResult(
+        folds=[], oos_equity=equity, oos_benchmark_equity=bench,
+        oos_summary={}, oos_benchmark_summary={}, initial_balance=10_000)
+    m = holdout_slice_summary(result, HOLDOUT_START, 365)
+    assert m["strategy"]["total_return_pct"] == pytest.approx(0.0)
+    assert m["buy_and_hold"]["total_return_pct"] == pytest.approx(10.0)
