@@ -98,3 +98,15 @@ def test_missing_config_counts_as_version_1(tmp_path):
     model = _write_model(tmp_path / "b", {"seed": 0})
     with pytest.raises(ValueError, match="feature version 1"):
         check_feature_version(model)
+
+
+def test_stale_models_removed_before_config_rewrite(tmp_path):
+    from train_ppo import remove_stale_models
+
+    seed_dir = tmp_path / "seed_0"
+    (seed_dir / "best").mkdir(parents=True)
+    (seed_dir / "best" / "best_model.zip").write_bytes(b"v1")
+    (seed_dir / "final_model.zip").write_bytes(b"v1")
+    remove_stale_models(seed_dir)
+    assert not (seed_dir / "best" / "best_model.zip").exists()
+    assert not (seed_dir / "final_model.zip").exists()

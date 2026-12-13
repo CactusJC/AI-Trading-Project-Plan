@@ -119,6 +119,21 @@ def tensorboard_dir(out: Path) -> str | None:
     return str(out / "tb")
 
 
+def remove_stale_models(out: Path) -> None:
+    """Delete model files from a previous run in this seed directory.
+
+    config.json is (re)written before training so checkpoints carry the
+    current FEATURE_VERSION. Without this cleanup, a stale best/final
+    model from an older run would sit next to the new config and be
+    accepted as current-version if training exits before replacing it.
+    """
+    for stale in (out / "best" / "best_model.zip",
+                  out / "final_model.zip"):
+        if stale.is_file():
+            stale.unlink()
+            print(f"Removed stale model from previous run: {stale}")
+
+
 def train_one_seed(args, train_df, val_df, seed: int) -> Path:
     from stable_baselines3 import PPO
     from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
@@ -169,7 +184,9 @@ def train_one_seed(args, train_df, val_df, seed: int) -> Path:
               "selection is barely meaningful. Lower --eval-freq or raise "
               "--timesteps.")
     # Write config before training so even a crashed run's checkpoints
-    # carry the feature version the evaluators check.
+    # carry the feature version the evaluators check — but first remove
+    # stale models, or they would inherit the new version unearned.
+    remove_stale_models(out)
     (out / "config.json").write_text(json.dumps(
         {**vars(args), "seed": seed, "feature_version": FEATURE_VERSION,
          "feature_names": FEATURE_NAMES}, indent=2, default=str))
