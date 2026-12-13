@@ -83,10 +83,14 @@ def main() -> None:
     if args.interval == "1d":
         history_start = min(start, date.fromisoformat(args.history_start))
     else:
-        bar_minutes = {"5m": 5, "15m": 15, "30m": 30, "1h": 60,
-                       "4h": 240}[args.interval]
+        bar_minutes = {"1m": 1, "5m": 5, "15m": 15, "30m": 30,
+                       "1h": 60, "4h": 240}[args.interval]
         need = timedelta(minutes=bar_minutes * (ema_warmup_bars(200) + 2))
-        history_start = start - need
+        # download_klines takes a date and keeps bars from that
+        # date's midnight, so round the history start down to whole
+        # days (plus one spare day) or the loaded history could be
+        # up to a day shorter than the warm-up actually needed.
+        history_start = start - need - timedelta(days=1)
     df, quality = download_klines(
         args.symbol, args.interval,
         history_start,
