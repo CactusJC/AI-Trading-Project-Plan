@@ -29,10 +29,15 @@ COPY trading_ai_project/ ./trading_ai_project/
 RUN useradd --create-home --uid 1000 trainer \
  && mkdir -p /app/data/cache /app/runs \
  && chown -R trainer:trainer /app
-USER trainer
+
+# The entrypoint starts as root only to make the bind-mounted volumes
+# writable (Docker creates missing host dirs as root), then drops to
+# PUID:PGID (default 1000:1000) with setpriv before running Python.
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 
 VOLUME ["/app/data", "/app/runs"]
 
 # Arguments after `docker compose run --rm train` are passed to train_ppo.py.
-ENTRYPOINT ["python", "train_ppo.py"]
+ENTRYPOINT ["docker-entrypoint.sh", "python", "train_ppo.py"]
 CMD ["--interval", "15m", "--seeds", "0", "1", "2", "--n-envs", "16"]

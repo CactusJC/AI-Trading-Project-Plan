@@ -104,6 +104,20 @@ def test_episode_terminates_and_random_start_deterministic():
         steps += 1
         assert steps <= 25
     assert steps == 20
+    # The window end is a time limit, not a terminal state.
+    assert truncated and not terminated
+
+
+def test_blown_up_account_terminates_not_truncates():
+    closes = np.full(400, 100.0)
+    opens = np.full(400, 100.0)
+    closes[WARMUP_BARS + 1] = 0.5  # long position loses 99.5% in one bar
+    env = TradingEnv(make_df(closes, opens), fee_bps=0, slippage_bps=0,
+                     episode_length=50, random_start=False)
+    env.reset(seed=0)
+    _obs, _r, terminated, truncated, info = env.step(1)
+    assert terminated and not truncated
+    assert info["equity"] <= 0.01 * env.initial_balance
 
 
 def test_allow_short_action_space_and_profit():

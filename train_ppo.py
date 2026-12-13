@@ -54,7 +54,8 @@ def parse_args(argv=None):
     ap.add_argument("--ent-coef", type=float, default=0.0)
     ap.add_argument("--reward-scale", type=float, default=1.0)
     ap.add_argument("--eval-freq", type=int, default=50_000,
-                    help="validation evaluation every N steps (per env set)")
+                    help="validation evaluation + checkpoint every N total "
+                         "timesteps (summed over all parallel envs)")
     ap.add_argument("--cache-dir", default="data/cache")
     ap.add_argument("--out-dir", default="runs/ppo")
     return ap.parse_args(argv)
@@ -90,6 +91,33 @@ def make_env(df, args, seed: int, rank: int, random_start: bool = True,
     return _init
 
 
+def callback_freq(total_steps: int, n_envs: int) -> int:
+    """Convert a frequency in total timesteps to SB3 callback calls.
+
+    SB3's EvalCallback/CheckpointCallback count *calls*, and each call is
+    one step of the vectorised env, i.e. `n_envs` timesteps. Without this
+    conversion `--eval-freq 50000` with 16 envs would evaluate only every
+    800k timesteps — once per 1M-step run, so "best model" selection on
+    validation would effectively never happen.
+    """
+    return max(total_steps // max(n_envs, 1), 1)
+
+
+def tensorboard_dir(out: Path) -> str | None:
+    """TensorBoard log dir, or None (with a warning) if not installed.
+
+    SB3 raises ImportError inside model.learn() when tensorboard_log is set
+    but tensorboard is missing; logging is optional, training is not.
+    """
+    try:
+        import tensorboard  # noqa: F401
+    except ImportError:
+        print("WARNING: tensorboard not installed; training without "
+              "TensorBoard logs (pip install -r requirements-rl.txt).")
+        return None
+    return str(out / "tb")
+
+
 def train_one_seed(args, train_df, val_df, seed: int) -> Path:
     from stable_baselines3 import PPO
     from stable_baselines3.common.callbacks import (
@@ -118,17 +146,28 @@ def train_one_seed(args, train_df, val_df, seed: int) -> Path:
         learning_rate=args.lr, n_steps=args.n_steps,
         batch_size=args.batch_size, gamma=args.gamma,
         ent_coef=args.ent_coef, device="cpu",
-        tensorboard_log=str(out / "tb"))
+        tensorboard_log=tensorboard_dir(out))
+    freq = callback_freq(args.eval_freq, args.n_envs)
     callbacks = [
+        # The validation rollout is deterministic (full slice, fixed start,
+        # deterministic policy), so extra episodes would only repeat the
+        # exact same run: one episode is enough.
         EvalCallback(val_env, best_model_save_path=str(out / "best"),
-                     log_path=str(out / "eval"), eval_freq=args.eval_freq,
-                     deterministic=True, render=False),
-        CheckpointCallback(save_freq=max(args.eval_freq, 1),
+                     log_path=str(out / "eval"), eval_freq=freq,
+                     n_eval_episodes=1, deterministic=True, render=False),
+        CheckpointCallback(save_freq=freq,
                            save_path=str(out / "checkpoints"),
                            name_prefix="ppo"),
     ]
+    n_evals = args.timesteps // (freq * args.n_envs)
     print(f"\n=== seed {seed}: {args.timesteps:,} timesteps, "
           f"{args.n_envs} envs -> {out} ===")
+    print(f"Validation + checkpoint every {freq * args.n_envs:,} timesteps "
+          f"(~{n_evals} evaluations this run)")
+    if n_evals < 3:
+        print("WARNING: fewer than 3 validation evaluations; 'best' model "
+              "selection is barely meaningful. Lower --eval-freq or raise "
+              "--timesteps.")
     model.learn(total_timesteps=args.timesteps, callback=callbacks)
     model.save(out / "final_model")
     (out / "config.json").write_text(json.dumps(

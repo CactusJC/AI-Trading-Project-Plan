@@ -62,6 +62,17 @@ def test_validation_env_full_slice_resets_and_runs():
     assert info["timestamp"] == val_df["timestamp"].iloc[-1]
 
 
+def test_callback_freq_counts_total_timesteps_across_envs():
+    # SB3 callbacks fire once per vec-env step (= n_envs timesteps), so a
+    # 50k-timestep frequency with 16 envs must be 3125 callback calls.
+    assert train_ppo.callback_freq(50_000, 16) == 3_125
+    assert train_ppo.callback_freq(50_000, 1) == 50_000
+    assert train_ppo.callback_freq(10, 16) == 1  # never 0
+    # Default settings give several evaluations in a 1M-step run.
+    freq = train_ppo.callback_freq(50_000, 16)
+    assert 1_000_000 // (freq * 16) >= 10
+
+
 def test_env_clamps_oversized_episode_length():
     df = make_df(400)
     # The old validation parameterisation must no longer explode in reset.

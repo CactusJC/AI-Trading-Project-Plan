@@ -18,6 +18,11 @@ services:
     restart: "no"
     # Defaults; anything after `docker compose run --rm train` replaces these.
     command: ["--interval", "15m", "--seeds", "0", "1", "2", "--n-envs", "16"]
+    environment:
+      # Owner of ./data and ./runs on the host. Unraid appdata is usually
+      # nobody:users -> PUID=99 PGID=100 (e.g. `PUID=99 PGID=100 docker compose ...`).
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
     volumes:
       - ./data:/app/data
       - ./runs:/app/runs
@@ -33,9 +38,14 @@ services:
     image: ai-trading-ppo
     restart: "no"
     profiles: ["eval"]
-    entrypoint: ["python", "evaluate_ppo.py"]
+    entrypoint: ["docker-entrypoint.sh", "python", "evaluate_ppo.py"]
     # --model is required; pass it on the command line as shown above.
     command: ["--model", "runs/ppo/seed_0/best/best_model.zip"]
+    environment:
+      # Owner of ./data and ./runs on the host. Unraid appdata is usually
+      # nobody:users -> PUID=99 PGID=100 (e.g. `PUID=99 PGID=100 docker compose ...`).
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
     volumes:
       - ./data:/app/data
       - ./runs:/app/runs
