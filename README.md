@@ -1,180 +1,144 @@
 # AI Trading Project
 
-This project is a local AI application that predicts winning trades on historical and live Bitcoin data. It uses reinforcement learning to learn from the market and make trading decisions.
+Research project for Bitcoin trading strategies: a PPO reinforcement-learning
+agent (Stable-Baselines3 + Gymnasium) plus an honest, dependency-light
+backtesting and Monte Carlo toolkit.
 
-## Features
+> **Risk disclaimer:** This is research/education software, not financial
+> advice. Backtests and Monte Carlo simulations describe the past and
+> resampled versions of it; they do not predict future returns. Crypto is
+> volatile — the example below had a maximum drawdown over 50%. Never trade
+> money you cannot afford to lose, and never connect live API keys to
+> untested code.
 
--   **Data-driven:** Learns from historical Bitcoin data.
--   **Reinforcement Learning:** Uses Stable-Baselines3 to train a PPO agent.
--   **Live Trading:** Integrates with the LN Markets API for live trading simulation.
--   **Technical Analysis:** Uses TA-Lib to incorporate technical indicators into the learning process.
--   **Extensible:** Includes an optional Pine Script parser to integrate with TradingView strategies.
+## Backtest + Monte Carlo (new)
 
-## Project Structure
-
-```
-.
-├── trading_ai_project/
-│   ├── api/
-│   ├── data/
-│   ├── database/
-│   ├── env/
-│   ├── models/
-│   ├── notebooks/
-│   ├── pine_scripts/
-│   └── utils/
-├── backtest.py
-├── evaluate_agent.py
-├── inspect_client.py
-├── install.sh
-├── requirements.txt
-├── setup.py
-├── train_agent.py
-├── verify_install.py
-└── visualize_performance.py
-```
-
-## Installation
-
-### Prerequisites
-
--   Python 3.10+
--   TA-Lib
-
-### 1. Install TA-Lib
-
-TA-Lib is a C library, so it needs to be installed before the Python wrapper.
-
-**On Linux (Ubuntu/Debian):**
-
-You can use the automated installation script to install all dependencies, including the TA-Lib C library.
+The `trading_ai_project/backtesting` package needs only numpy/pandas:
 
 ```bash
-chmod +x install.sh
-./install.sh
+pip install -r requirements-backtest.txt
+python backtest_montecarlo.py                 # BTCUSDT 1d, 2020-2025
+python backtest_montecarlo.py --fast 10 --slow 30 --plot backtest_report.png
+python backtest_montecarlo.py --interval 1h --start 2023-01-01 --end 2025-12-31
 ```
 
-**On macOS:**
+### Data source
+
+Market data comes from **Binance's public data archive**
+(`data.binance.vision`, monthly spot klines). It was chosen because it is
+free, needs **no API key or account**, and a published month file never
+changes, so runs are reproducible. Downloads are cached in `data/cache/`
+(git-ignored) and validated (OHLC sanity, duplicates, missing bars) before
+use. No live trading and no real orders are involved.
+
+### How the backtest stays honest
+
+- Signals use only data up to bar *t*'s close; orders execute at bar
+  *t+1*'s **open** — no lookahead bias.
+- Every fill pays fees (default 10 bps/side) and adverse slippage
+  (default 5 bps).
+- Results are always shown next to a buy-and-hold benchmark with the same
+  costs, with return, CAGR, Sharpe, max drawdown, trade count and win rate.
+- Monte Carlo uses a **block bootstrap** of strategy returns (blocks keep
+  volatility clustering intact), with a fixed seed for reproducibility. It
+  reports final-equity and drawdown percentiles, probability of loss and
+  probability of a >50% drawdown ("ruin").
+
+### Example results (BTCUSDT 1d, 2020-01-01 – 2025-12-31, 2,192 bars)
+
+EMA 20/50 crossover, 10,000 starting balance, 10 bps fee + 5 bps slippage:
+
+| | Strategy | Buy & hold |
+|---|---|---|
+| Final equity | 94,804 (+848%) | 121,356 (+1,114%) |
+| CAGR | +45.4% | +51.5% |
+| Sharpe | 1.07 | 0.99 |
+| Max drawdown | −51.8% | −76.6% |
+| Trades / win rate | 17 / 47% | 1 / — |
+
+Monte Carlo (2,000 block-bootstrap simulations, block size 20, seed 42):
+median final equity 91,984; 5th–95th percentile 14,500 – 702,298;
+probability of loss 2.4%; probability of a >50% drawdown 46.6%.
+
+Read that carefully: over this strongly rising period the strategy
+**underperformed simply holding Bitcoin**, in exchange for a smaller (but
+still brutal) drawdown. Parameter choice matters a lot (EMA 10/30 ended at
+132,141; EMA 50/200 at 115,512), which is exactly why single backtests
+should not be trusted without out-of-sample testing.
+
+## Walk-forward / out-of-sample testing
 
 ```bash
-brew install ta-lib
+python walkforward.py                        # BTCUSDT 1d, 2020-2025
+python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
 ```
 
-**On Windows:**
+Rolling folds of 2 years train / ~6 months test. In each fold the EMA
+parameters are chosen from a small grid (fast 5/10/20/30 × slow
+30/50/100/200) by train Sharpe **only**, then judged on the following test
+window. Warm-up bars before each test window only feed the indicator; no
+warm-up trades are counted. Test windows are chained into one
+out-of-sample (OOS) equity curve, compared with buy-and-hold over the same
+windows.
 
-1.  Download the TA-Lib binary installer (`ta-lib-0.6.4-windows-x86_64.msi`) from the [official website](https://ta-lib.org/install/).
-2.  Run the installer and follow the on-screen instructions.
+### Walk-forward results (BTCUSDT 1d, OOS 2021-12-31 – 2025-12-31)
 
-### 2. Install Python Dependencies
+| Test window | Chosen EMA | Strategy | Buy & hold |
+|---|---|---|---|
+| 2022 H1 | 10/30 | −26.6% | −57.8% |
+| 2022 H2 | 5/100 | +0.0% (flat) | −16.8% |
+| 2023 H1 | 20/200 | +33.9% | +82.5% |
+| 2023 H2 | 30/200 | +24.9% | +39.4% |
+| 2024 H1 | 30/200 | +44.5% | +44.5% |
+| 2024 H2 | 10/200 | +6.3% | +54.8% |
+| 2025 H1 | 10/30 | +6.0% | +11.3% |
+| 2025 H2 | 10/30 | −5.5% | −18.7% |
+
+Chained OOS: **10,000 → 18,911 (+89.1%)**, Sharpe 0.62, max drawdown
+−43.4%, 18 trades, 33% win rate — versus buy-and-hold **18,105 (+81.1%)**,
+Sharpe 0.56, max drawdown −67.0% over the same windows.
+
+Honest interpretation:
+
+- The OOS edge is small and comes almost entirely from *avoiding* the 2022
+  bear market. In rising windows the strategy consistently lagged
+  buy-and-hold (it sits out part of every rally).
+- Parameters changed in 5 of 8 fold transitions (5 distinct pairs) — the
+  "optimal" EMA is unstable, a classic overfitting signal. Train Sharpe
+  ratios up to 2.0 collapsed to 0.62 out-of-sample.
+- Re-optimising barely helped: fixed EMA 20/50 over the same OOS windows
+  ended at 17,997 (+80.0%, Sharpe 0.59, max drawdown −42.3%). Most of the
+  value is "trend filter + sit out crashes", not parameter tuning.
+- Compare with the in-sample 2020–2025 run above (+848%): that number
+  includes the 2020–2021 bull market the walk-forward never got to trade
+  out-of-sample, and parameters effectively chosen with hindsight. The OOS
+  +89% over four years is the more believable figure — and it still comes
+  with a −43% drawdown.
+
+## RL agent (existing)
+
+The original PPO agent lives in `trading_ai_project/env/gym_env.py` with
+training/evaluation scripts at the repo root:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt   # heavy: torch, stable-baselines3, TA-Lib
+python train_agent.py
+python evaluate_agent.py
+python backtest.py                # random-action smoke test of the env
 ```
 
-### 3. Set up the Project
+Known limitations of the RL path: observations are unnormalised, the reward
+is raw currency change, slippage scales with shares² (negligible at these
+sizes), and the bundled daily dataset is old on-chain data. The backtesting
+package above is the recommended way to evaluate any strategy — including a
+future RL policy — before trusting it.
 
-Install the project in editable mode to make the `trading_ai_project` package available to the entire environment.
+## Tests
 
 ```bash
-pip install -e .
+python -m pytest tests/ -q   # no network needed
 ```
 
-## Usage
-
-### 1. Download and Import Data
-
-You can download fresh 1-minute Binance candles and map them to the expected schema.
-
-```bash
-# Fetch the last 30 days of BTC/USDT minute data (appends to existing CSV by default)
-python3 fetch_binance_1m.py --days 30
-
-# Map the raw CSV to the schema used by the rest of the project and load it into SQLite
-python3 map_minute_to_expected_schema.py
-```
-
-> Tip: Use `--since 2024-01-01T00:00:00` or `--no-append` to control the exact date range you fetch.
-
-### 2. Train the Agent
-
-Train the reinforcement learning agent on the historical data.
-
-```bash
-python3 train_agent.py
-```
-
-This will save the trained model to `trading_ai_project/models/ppo_trading_agent.zip`.
-
-To train directly on the 1-minute data you fetched and mapped, point the trainer to the minute database and table:
-
-```bash
-python3 train_agent.py \
-  --db-path trading_ai_project/database/trading_data_minute_mapped.db \
-  --table btc_minute_mapped \
-  --timesteps 500000
-```
-
-### 3. Evaluate the Agent
-
-Evaluate the trained agent's performance on the historical data.
-
-```bash
-python3 evaluate_agent.py
-```
-
-### 4. Visualize Performance
-
-Generate a plot of the agent's performance.
-
-```bash
-python3 visualize_performance.py
-```
-
-This will save a `performance.png` file in the `trading_ai_project` directory.
-
-### 5. Backtest with Random Actions
-
-Run a simple backtest with random actions to see how the environment behaves.
-
-```bash
-python3 backtest.py
-```
-
-### 6. Inspect the LN Markets API Connection
-
-Test the connection to the LN Markets API and inspect the client.
-
-**Note:** You will need to configure your API keys as environment variables.
-
-```bash
-export LNMARKETS_API_KEY='YOUR_API_KEY'
-export LNMARKETS_API_SECRET='YOUR_API_SECRET'
-export LNMARKETS_API_PASSPHRASE='YOUR_API_PASSPHRASE'
-export LNMARKETS_NETWORK='testnet'  # Use 'mainnet' for real trading
-```
-
-Then, run the inspection script:
-
-```bash
-python3 inspect_client.py
-```
-
-## Testing
-
-Run the full automated test suite with pytest to verify the environment, CLI overrides, and data utilities are working as expected:
-
-```bash
-python -m pytest -q
-```
-
-## Analysis
-
-The `trading_ai_project/notebooks/analysis.ipynb` notebook provides a more in-depth analysis of the agent's performance.
-
-## Pine Script Integration
-
-The project includes an optional Pine Script parser that can be used to extract indicator information from TradingView Pine Scripts.
-
-```bash
-python3 trading_ai_project/pine_scripts/parser.py
-```
+Covers the data parser/validator, no-lookahead execution, fee/slippage
+accounting, metrics, Monte Carlo determinism, and walk-forward fold
+boundaries, parameter-selection isolation and OOS chaining.
