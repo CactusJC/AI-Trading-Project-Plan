@@ -24,12 +24,12 @@ import numpy as np
 import pandas as pd
 
 from trading_ai_project.backtesting import (
-    buy_and_hold, ema_crossover_signal, format_summary, run_backtest,
-    summarise)
+    ema_crossover_signal, format_summary, run_backtest, summarise)
 from trading_ai_project.backtesting.engine import BacktestResult
 from trading_ai_project.rl.common import (
     INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series)
 from trading_ai_project.rl.env import TradingEnv
+from trading_ai_project.rl.features import WARMUP_BARS
 
 
 def parse_args(argv=None):
@@ -71,16 +71,45 @@ def run_policy(model, df: pd.DataFrame, args) -> tuple[pd.Series, dict]:
 
 def window_breakdown(equity: pd.Series, benchmark: pd.Series,
                      window_bars: int) -> None:
+    # Pair rows on timestamp, never on position: the curves must cover the
+    # exact same bars for the comparison to mean anything.
+    paired = pd.concat([equity.rename("agent"),
+                        benchmark.rename("benchmark")],
+                       axis=1, join="inner").dropna()
     print(f"\nPer-window returns ({window_bars} bars each):")
     print(f"{'window start':<14}{'agent':>10}{'buy&hold':>10}")
-    for i in range(0, len(equity) - 1, window_bars):
-        j = min(i + window_bars, len(equity) - 1)
+    for i in range(0, len(paired) - 1, window_bars):
+        j = min(i + window_bars, len(paired) - 1)
         if j <= i:
             break
-        agent_ret = equity.iloc[j] / equity.iloc[i] - 1
-        bench_ret = benchmark.iloc[j] / benchmark.iloc[i] - 1
-        print(f"{str(equity.index[i].date()):<14}"
+        agent_ret = paired["agent"].iloc[j] / paired["agent"].iloc[i] - 1
+        bench_ret = (paired["benchmark"].iloc[j]
+                     / paired["benchmark"].iloc[i] - 1)
+        print(f"{str(paired.index[i].date()):<14}"
               f"{agent_ret * 100:>+9.1f}%{bench_ret * 100:>+9.1f}%")
+
+
+def aligned_baselines(test_df: pd.DataFrame, args):
+    """Buy-and-hold and EMA curves over the policy's exact horizon.
+
+    The policy starts at bar WARMUP_BARS (feature warm-up) with the initial
+    balance and first executes at the next bar's open. Baselines computed
+    over the full test slice would cover earlier dates, so slice them to
+    the same bars: buy-and-hold via an always-long signal (buys at the
+    same first executable open as the policy), EMA signal computed on the
+    full slice first so its own warm-up is honoured, then sliced.
+    Returns (benchmark, ema_result) with equity indexed by the same
+    timestamps as run_policy's equity curve.
+    """
+    aligned = test_df.iloc[WARMUP_BARS:].reset_index(drop=True)
+    always_long = pd.Series(1, index=aligned.index)
+    benchmark = run_backtest(aligned, always_long, args.initial,
+                             args.fee_bps, args.slippage_bps)
+    signal = ema_crossover_signal(test_df, 20, 50).iloc[WARMUP_BARS:]
+    signal.index = aligned.index
+    ema_result = run_backtest(aligned, signal, args.initial,
+                              args.fee_bps, args.slippage_bps)
+    return benchmark, ema_result
 
 
 def main(argv=None) -> None:
@@ -107,14 +136,9 @@ def main(argv=None) -> None:
     print(format_summary("PPO agent (out-of-sample)", agent_metrics))
     print(f"  total costs paid: {info['total_costs']:,.2f}")
 
-    benchmark = buy_and_hold(test_df, args.initial, args.fee_bps,
-                             args.slippage_bps)
+    benchmark, ema_result = aligned_baselines(test_df, args)
     print()
     print(format_summary("Buy and hold", summarise(benchmark, ppy)))
-
-    signal = ema_crossover_signal(test_df, 20, 50)
-    ema_result = run_backtest(test_df, signal, args.initial, args.fee_bps,
-                              args.slippage_bps)
     print()
     print(format_summary("EMA 20/50 baseline", summarise(ema_result, ppy)))
 
