@@ -1,0 +1,41 @@
+# PPO training on CPU — designed for a home server (e.g. Unraid on a
+# many-core machine) where training can run overnight.
+#
+#   docker compose build
+#   docker compose run --rm train                 # defaults below
+#   docker compose run --rm train --seeds 0 1 2 3 --n-envs 24
+#   docker compose --profile eval run --rm evaluate \
+#       --model runs/ppo/seed_0/best/best_model.zip
+#
+# The first run downloads Binance public-archive data into ./data/cache
+# on the host; models, logs and config land in ./runs.
+# No GPU reservation and no network ports: this is pure CPU batch work.
+
+services:
+  train:
+    build: .
+    image: ai-trading-ppo
+    restart: "no"
+    # Defaults; anything after `docker compose run --rm train` replaces these.
+    command: ["--interval", "15m", "--seeds", "0", "1", "2", "--n-envs", "16"]
+    volumes:
+      - ./data:/app/data
+      - ./runs:/app/runs
+    # Optional resource limits. On Unraid you can also pin the container
+    # to specific cores in the Docker UI (CPU pinning) so training never
+    # starves your other services. Uncomment and adjust to taste:
+    # cpus: 16.0          # max cores (match --n-envs roughly)
+    # mem_limit: 16g
+    # cpuset: "8-23"      # pin to cores 8..23, leave the rest free
+
+  evaluate:
+    build: .
+    image: ai-trading-ppo
+    restart: "no"
+    profiles: ["eval"]
+    entrypoint: ["python", "evaluate_ppo.py"]
+    # --model is required; pass it on the command line as shown above.
+    command: ["--model", "runs/ppo/seed_0/best/best_model.zip"]
+    volumes:
+      - ./data:/app/data
+      - ./runs:/app/runs

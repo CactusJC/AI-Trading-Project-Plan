@@ -1,0 +1,17 @@
+# Keep the build context small; data and runs are volumes, not image content.
+.git
+.github
+data/
+runs/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+*.zip
+*.png
+*.db
+*.tar.gz
+tests/
+README.md

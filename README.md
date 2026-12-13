@@ -167,6 +167,34 @@ The original agent (`trading_ai_project/env/gym_env.py`, `train_agent.py`,
 unnormalised observations, raw-currency reward, negligible slippage and
 TA-Lib dependency are why the new env exists.
 
+### Trainen met Docker (Unraid)
+
+Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
+Docker de schoonste route: niets installeren op de host, training 's nachts
+laten draaien, resultaten op een volume.
+
+```bash
+git clone https://github.com/CactusJC/AI-Trading-Project-Plan.git
+cd AI-Trading-Project-Plan
+git checkout ppo-training-script   # of main zodra de PR gemerged is
+docker compose build               # eerste keer duurt even; image is enkele GB (torch)
+docker compose run --rm train      # defaults: 15m, seeds 0 1 2, 16 parallelle envs
+```
+
+- De eerste run downloadt de Binance-data naar `./data/cache` op de host;
+  modellen, logs en config komen in `./runs`. Beide blijven bewaard als de
+  container stopt.
+- Argumenten achter het commando vervangen de defaults, bijv.
+  `docker compose run --rm train --seeds 0 1 2 3 --n-envs 24 --timesteps 2000000`.
+  Stem `--n-envs` af op het aantal cores dat je wilt inzetten; in
+  `docker-compose.yml` staan uitcommentarieerde voorbeelden voor
+  `cpus`/`cpuset`/`mem_limit`, en op Unraid kun je de container ook in de
+  Docker-UI aan cores pinnen zodat je andere services er geen last van hebben.
+- Evalueren kan met dezelfde image:
+  `docker compose --profile eval run --rm evaluate --model runs/ppo/seed_0/best/best_model.zip`
+- Geen GPU-reservering en geen netwerkpoorten: dit is puur CPU-batchwerk.
+  De container draait als non-root user.
+
 ## Tests
 
 ```bash
