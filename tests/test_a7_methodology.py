@@ -30,11 +30,11 @@ def test_fold_end_position_closed_with_exit_costs_not_carried():
     # an open position. It must be closed at the fold's last close
     # (exit_time == test_end) paying fee+slippage, and the next fold
     # starts flat (its own entry, its own costs).
-    df = make_df(900)
+    df = make_df(1600)
     costly = walk_forward(df, train_bars=400, test_bars=100,
-                          fee_bps=10.0, slippage_bps=5.0)
+                          fee_bps=10.0, slippage_bps=5.0, history_bars=700)
     free = walk_forward(df, train_bars=400, test_bars=100,
-                        fee_bps=0.0, slippage_bps=0.0)
+                        fee_bps=0.0, slippage_bps=0.0, history_bars=700)
     for fold, free_fold in zip(costly.folds, free.folds):
         assert fold.trades, "rising series should trade every fold"
         last = fold.trades[-1]
@@ -50,13 +50,14 @@ def test_fold_end_position_closed_with_exit_costs_not_carried():
 
 
 def test_configurations_tried_reported():
-    df = make_df(900, growth=1.002)
-    result = walk_forward(df, train_bars=400, test_bars=100)
+    df = make_df(1600, growth=1.002)
+    result = walk_forward(df, train_bars=400, test_bars=100,
+                          history_bars=700)
     # Default grid fast 5/10/20/30 x slow 30/50/100/200, fast<slow: 15.
     assert result.configurations_tried == 15
     assert result.configuration_evaluations == 15 * len(result.folds)
     text = format_walk_forward(result)
-    assert "15 parameter configurations tried per fold" in text
+    assert "15 parameter configurations in the grid" in text
 
 
 # --- missing bars / gaps ----------------------------------------------------

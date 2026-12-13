@@ -39,6 +39,33 @@ largest gaps; intraday data with more than 0.1% of bars missing is
 rejected outright instead of silently bridging gaps (daily data only
 warns). No live trading and no real orders are involved.
 
+Measured missing bars on real BTCUSDT archive data, 2020-01-01 –
+2025-12-31 (brief C2, measured 2026-12-13 with the loader's own
+`DataQuality` counting; reproduce per interval with e.g.
+`python -c "from datetime import date; from
+trading_ai_project.backtesting import download_klines;
+print(download_klines('BTCUSDT', '15m', date(2020,1,1),
+date(2025,12,31))[1])"`):
+
+| Interval | Expected bars | Missing | Missing % | Largest gap (UTC) |
+|---|---:|---:|---:|---|
+| 1d | 2,192 | 0 | 0.000% | — |
+| 4h | 13,152 | 1 | 0.008% | 2020-02-19 12:00 (1 bar) |
+| 1h | 52,608 | 31 | 0.059% | 2020-02-19 12:00–16:00 (5 bars) |
+| 15m | 210,432 | 152 | 0.072% | 2020-02-19 11:45–17:15 (23 bars) |
+| 5m | 631,296 | 462 | 0.073% | 2020-02-19 11:40–17:25 (70 bars) |
+| 1m | 3,156,480 | 2,325 | 0.074% | 2020-02-19 11:36–17:29 (354 bars) |
+
+Every interval — including the defaults (15m training, 1d backtest) —
+is below the 0.1% intraday limit, so default training/backtests load
+fine; the margin at 15m is real but not large (0.072% vs 0.100%).
+The gaps are exchange outages, mostly in 2020–2021: after the
+2020-02-19 outage (~5.9 hours) the next largest are 2021-04-25
+(~4.7h), 2021-08-13 (~4.5h), 2020-12-21 (~3.8h) and 2020-06-28
+(~3.3h). Note the limit is a share of the whole loaded period: a
+shorter load window concentrated on 2020–2021 can exceed 0.1% even
+though the full dev period does not.
+
 ### How the backtest stays honest
 
 - Signals use only data up to bar *t*'s close; orders execute at bar
@@ -61,22 +88,28 @@ warns). No live trading and no real orders are involved.
 ### Example results (BTCUSDT 1d, 2020-01-01 – 2025-12-31, 2,192 bars)
 
 EMA 20/50 crossover, 10,000 starting balance, 10 bps fee + 5 bps slippage.
-The signal stays flat for the first 5×slow bars (EMA warm-up: after only
-`slow` bars the seed price still carries ~13.5% weight). Reproduce with
+The signal stays flat for the first 3×slow bars (EMA warm-up: after only
+`slow` bars the seed price still carries ~13.5% weight; after 3×slow
+it is ~0.25%, brief C1). Reproduce with
 `python backtest_montecarlo.py`:
 
 | | Strategy | Buy & hold |
 |---|---|---|
-| Final equity | 84,708 (+747%) | 121,356 (+1,114%) |
-| CAGR | +42.7% | +51.5% |
-| Sharpe | 1.07 | 0.99 |
+| Final equity | 90,610 (+806%) | 121,356 (+1,114%) |
+| CAGR | +44.3% | +51.5% |
+| Sharpe | 1.08 | 0.99 |
 | Max drawdown | −51.8% | −76.6% |
-| Trades / win rate | 16 / 44% | 1 / — |
+| Trades / win rate | 16 / 50% | 1 / — |
 
 In-sample Monte Carlo (2,000 circular block-bootstrap simulations,
 block size 20, seed 42; reproduce with `python backtest_montecarlo.py`):
-median final equity 81,234; 5th–95th percentile 12,685 – 597,951;
-probability of loss 3.0%; probability of a >50% drawdown 42.0%.
+median final equity 85,718; 5th–95th percentile 13,238 – 660,561;
+probability of loss 2.8%; probability of a >50% drawdown 45.3%.
+(These in-sample numbers rose from 84,708 / median 81,234 in brief C1
+because the EMA warm-up multiplier went 5→3, so the signal goes live
+100 bars earlier in 2020 and catches more of that year's rise; same
+16 trades, different entry/exit timing. That is a warm-up convention
+change, not new edge — see the walk-forward section.)
 These probabilities are **in-sample** and optimistic — compare the
 out-of-sample Monte Carlo below.
 
@@ -96,10 +129,16 @@ python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
 Rolling folds of 2 years train / ~6 months test. In each fold the EMA
 parameters are chosen from a small grid (fast 5/10/20/30 × slow
 30/50/100/200) by train Sharpe **only**, then judged on the following test
-window. Up to 5×slow bars before each train and test window only feed
+window. Up to 3×slow bars before each train and test window only feed
 the indicator (EMA warm-up, so early signals are not seed-biased); no
-warm-up trades are counted. The first fold has no earlier history and
-warms up inside its train window. Test windows are chained into one
+warm-up trades are counted. For daily data, history from 2017-08-01
+(first BTCUSDT bar 2017-08-17; 867 bars before 2020) is loaded as
+warm-up only, so even EMA x/200 has full warm-up before the first
+train window. A candidate without full warm-up history before a
+fold's train window is excluded from that fold (reported in the
+output): otherwise it would sit flat through warm-up, get Sharpe 0
+by definition, and could win in a downtrend while being compared
+over a shorter active window than the other candidates (brief C1). Test windows are chained into one
 out-of-sample (OOS) equity curve, compared with buy-and-hold over the same
 windows. Positions are **not** carried across fold boundaries: a position
 still open at a fold's last bar is closed at that close, paying fee +
@@ -121,47 +160,60 @@ it tried exactly 1 configuration.
 | Test window | Chosen EMA | Strategy | Buy & hold |
 |---|---|---|---|
 | 2022 H1 | 10/30 | −26.6% | −57.8% |
-| 2022 H2 | 10/50 | −33.1% | −16.8% |
-| 2023 H1 | 30/50 | +22.1% | +82.5% |
-| 2023 H2 | 20/200 | +23.1% | +39.4% |
+| 2022 H2 | 20/50 | −33.8% | −16.8% |
+| 2023 H1 | 5/100 | +26.6% | +82.5% |
+| 2023 H2 | 30/100 | +22.0% | +39.4% |
 | 2024 H1 | 30/200 | +44.5% | +44.5% |
 | 2024 H2 | 30/100 | +9.2% | +54.8% |
 | 2025 H1 | 10/30 | +4.3% | +11.3% |
 | 2025 H2 | 10/30 | −5.2% | −18.7% |
+| 2025-12-26–31 | 5/50 | +0.0% | +0.2% |
 
-Chained OOS: **10,000 → 11,506 (+15.1%)**, Sharpe 0.28, max drawdown
-−54.0%, 23 trades, 26% win rate — versus buy-and-hold **18,105 (+81.1%)**,
-Sharpe 0.56, max drawdown −67.0% over the same windows. Reproduce with
-`python walkforward.py`.
+Chained OOS: **10,000 → 11,722 (+17.2%)**, Sharpe 0.29, max drawdown
+−51.9%, 22 trades, 36% win rate — versus buy-and-hold **18,105
+(+81.1%)**, Sharpe 0.56, max drawdown −67.0% over the same windows.
+Reproduce with `python walkforward.py`.
+
+Why these numbers changed in brief C1 (was +15.1%, 11,506): the old
+5×slow warm-up with data starting 2020 left EMA x/200 flat for the
+whole train window in folds 1–2 (Sharpe 0 by definition, still
+selectable) and x/100 partly flat in folds 1–3, so candidates were
+compared over unequal active windows. C1 loads 2017+ history as
+warm-up only, sets the multiplier to 3, and excludes candidates
+without full warm-up. Per fold, old → new: fold 1 same 10/30,
+−26.6%; fold 2 10/50 −33.1% → 20/50 −33.8% (slightly worse); fold 3
+30/50 +22.1% → 5/100 +26.6%; fold 4 20/200 +23.1% → 30/100 +22.0%;
+folds 5–9 unchanged. Net effect is small (+15.1% → +17.2%): the
+warm-up artifact was real but explains only a little of the earlier
+drop from +89.1% (seed-biased warm-up) to ~+15%.
 
 Honest interpretation:
 
-- There is no OOS edge left: re-optimised EMA parameters returned
-  +15.1% over four years versus +81.1% for buy-and-hold, with a −54%
-  drawdown. An earlier version of this table showed +89.1%; that was
-  flattered by EMA seed bias (warm-up of only `slow` bars) in both
-  parameter selection and test windows. Fixing the warm-up to 5×slow
-  bars removed most of the apparent edge — a good reminder that
-  backtest bugs usually flatter the strategy.
-- Parameters changed in 7 of 8 fold transitions (7 distinct pairs) — the
-  "optimal" EMA is unstable, a classic overfitting signal. Train Sharpe
-  ratios up to ~2.0 collapsed to 0.28 out-of-sample.
-- Re-optimising actively hurt: fixed EMA 20/50 over the same OOS
-  windows ended at 17,038 (+70.4%, Sharpe 0.56, max drawdown −43.5%),
-  far ahead of the per-fold re-optimised version. Parameter tuning on
-  the train window is fitting noise.
-- Compare with the in-sample 2020–2025 run above (+747%): that number
+- There is still no OOS edge: re-optimised EMA parameters returned
+  +17.2% over four years versus +81.1% for buy-and-hold, with a
+  −51.9% drawdown. The C1 fix was expected to possibly restore part
+  of the apparent edge; it did not.
+- Parameters changed in 7 of 8 fold transitions (6 distinct pairs) —
+  the "optimal" EMA is unstable, a classic overfitting signal. Train
+  Sharpe ratios up to ~2.2 collapsed to 0.29 out-of-sample.
+- Re-optimising still actively hurt: fixed EMA 20/50 over the same
+  OOS windows ended at 17,038 (+70.4%, Sharpe 0.56, max drawdown
+  −43.5%, unchanged by C1), far ahead of the per-fold re-optimised
+  version. Parameter tuning on the train window is fitting noise.
+- Compare with the in-sample 2020–2025 run above (+806%): that number
   includes the 2020–2021 bull market the walk-forward never got to trade
   out-of-sample, and parameters effectively chosen with hindsight. The
-  OOS +15% over four years is the more believable figure.
+  OOS +17% over four years is the more believable figure.
 - Out-of-sample Monte Carlo (circular block bootstrap of the chained
   OOS returns, 2,000 simulations, block size 20, seed 42; reproduce
-  with `python walkforward.py --mc`): median final equity 11,544;
-  5th–95th percentile 3,074 – 43,438; probability of loss **43.0%**;
-  probability of a >50% drawdown **67.2%**. Versus the in-sample Monte
-  Carlo above (3.0% / 42.0%), that gap is the overfitting story in one
-  line: resampling returns the strategy actually earned out-of-sample,
-  losing money over four years was roughly a coin flip.
+  with `python walkforward.py --mc`): median final equity 11,748;
+  5th–95th percentile 3,304 – 43,701; probability of loss **42.2%**;
+  probability of a >50% drawdown **64.0%** (was 11,544 / 43.0% /
+  67.2% before C1, tracking the slightly higher OOS curve). Versus
+  the in-sample Monte Carlo above (2.8% / 45.3%), that gap is the
+  overfitting story in one line: resampling returns the strategy
+  actually earned out-of-sample, losing money over four years was
+  roughly a coin flip.
 
 ## PPO agent (new training script)
 

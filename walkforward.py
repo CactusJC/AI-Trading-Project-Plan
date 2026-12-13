@@ -17,7 +17,7 @@ financial advice; past performance does not predict future results.
 from __future__ import annotations
 
 import argparse
-from datetime import date
+from datetime import date, timedelta
 
 from trading_ai_project.backtesting import (
     HOLDOUT_START,
@@ -26,6 +26,7 @@ from trading_ai_project.backtesting import (
     download_klines,
     format_monte_carlo,
 )
+from trading_ai_project.backtesting.engine import ema_warmup_bars
 from trading_ai_project.backtesting.walkforward import (
     format_walk_forward,
     holdout_slice_summary,
@@ -38,7 +39,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--symbol", default="BTCUSDT")
     ap.add_argument("--interval", default="1d", choices=sorted(PERIODS_PER_YEAR))
-    ap.add_argument("--start", default="2020-01-01")
+    ap.add_argument("--start", default="2020-01-01",
+                    help="first train-window bar; earlier bars are "
+                         "loaded as indicator warm-up only")
+    ap.add_argument("--history-start", default="2017-08-01",
+                    help="warm-up history start for daily data (first "
+                         "BTCUSDT month on Binance is 2017-08); these "
+                         "bars never count in metrics/trades/Sharpe. "
+                         "Intraday loads just enough bars before "
+                         "--start for the slowest grid candidate.")
     ap.add_argument("--end", default=None,
                     help="default: 2025-12-31 (dev) or last complete "
                          "month with --holdout; dev end is clamped to "
@@ -64,12 +73,27 @@ def main() -> None:
     ap.add_argument("--plot", default=None, help="optional PNG path for OOS curves")
     args = ap.parse_args()
 
+    start = date.fromisoformat(args.start)
+    # Warm-up history (brief C1): daily loads from 2017-08-01 so even
+    # EMA x/200 has full 3*slow warm-up before the first (2020) train
+    # window and is eligible in every fold. Intraday only needs
+    # ema_warmup_bars(200)+1 bars before --start; loading years of
+    # 15m bars as warm-up would be wasteful. History bars feed the
+    # indicator only -- fold structure and OOS windows are unchanged.
+    if args.interval == "1d":
+        history_start = min(start, date.fromisoformat(args.history_start))
+    else:
+        bar_minutes = {"5m": 5, "15m": 15, "30m": 30, "1h": 60,
+                       "4h": 240}[args.interval]
+        need = timedelta(minutes=bar_minutes * (ema_warmup_bars(200) + 2))
+        history_start = start - need
     df, quality = download_klines(
         args.symbol, args.interval,
-        date.fromisoformat(args.start),
+        history_start,
         date.fromisoformat(args.end) if args.end else None,
         cache_dir=args.cache_dir, holdout=args.holdout,
     )
+    history_bars = int((df["timestamp"].dt.date < start).sum())
     if args.holdout and quality.end.date() < HOLDOUT_START:
         raise SystemExit("No holdout bars loaded; is a complete 2026 "
                          "month published yet?")
@@ -77,6 +101,8 @@ def main() -> None:
           f"{quality.start.date()} .. {quality.end.date()}, "
           f"missing bars: {quality.missing_bars} "
           f"({quality.missing_pct:.3f}%)")
+    print(f"Warm-up history: {history_bars} bars before {start} "
+          f"(indicator only, never counted in metrics)")
     if quality.gap_report():
         print(f"  {quality.gap_report()}")
     print(f"Walk-forward: train {args.train_bars} bars, "
@@ -88,6 +114,7 @@ def main() -> None:
         initial_balance=args.initial, fee_bps=args.fee_bps,
         slippage_bps=args.slippage_bps,
         periods_per_year=PERIODS_PER_YEAR[args.interval],
+        history_bars=history_bars,
     )
     print(format_walk_forward(result))
     mc = None
