@@ -57,6 +57,15 @@ class TradingEnv(gym.Env):
         self.opens = self.df["open"].to_numpy(dtype=float)
         self.closes = self.df["close"].to_numpy(dtype=float)
         self.cost_rate = (fee_bps + slippage_bps) / 10_000.0
+        if episode_length is not None:
+            if episode_length < 1:
+                raise ValueError(
+                    f"episode_length must be >= 1 or None, got {episode_length}")
+            # Episodes start no earlier than WARMUP_BARS and must end on the
+            # last bar at the latest, so clamp instead of failing in reset()
+            # (e.g. episode_length=len(df) for a full-slice validation env).
+            episode_length = min(episode_length,
+                                 len(df) - 1 - WARMUP_BARS)
         self.episode_length = episode_length
         self.initial_balance = float(initial_balance)
         self.allow_short = allow_short
@@ -109,7 +118,7 @@ class TradingEnv(gym.Env):
         if self.episode_length is not None:
             last_start = min(last_start, len(self.df) - 1 - self.episode_length)
         if last_start < WARMUP_BARS:
-            raise ValueError("episode_length longer than available data")
+            raise ValueError("not enough bars after warm-up for an episode")
         if self.random_start and last_start > WARMUP_BARS:
             self._t = int(self.np_random.integers(WARMUP_BARS, last_start + 1))
         else:

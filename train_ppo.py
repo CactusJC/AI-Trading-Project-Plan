@@ -71,12 +71,17 @@ def require_sb3():
             "(CPU-only torch is enough; see the note in that file.)")
 
 
+_USE_ARG_EPISODE_LENGTH = object()
+
+
 def make_env(df, args, seed: int, rank: int, random_start: bool = True,
-             episode_length: int | None = None):
+             episode_length=_USE_ARG_EPISODE_LENGTH):
+    """Env factory; episode_length=None means the full slice (validation)."""
     def _init():
         env = TradingEnv(
             df, fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
-            episode_length=(args.episode_length if episode_length is None
+            episode_length=(args.episode_length
+                            if episode_length is _USE_ARG_EPISODE_LENGTH
                             else episode_length),
             allow_short=args.allow_short, random_start=random_start,
             reward_scale=args.reward_scale)
@@ -102,9 +107,11 @@ def train_one_seed(args, train_df, val_df, seed: int) -> Path:
         lambda: Monitor(make_env(train_df, args, seed, 0)()),
         n_envs=args.n_envs, seed=seed, vec_env_cls=vec_cls)
     # Deterministic validation: full validation slice, no random starts.
+    # episode_length=None = run to the end of the slice (after warm-up);
+    # len(val_df) would exceed the bars usable after warm-up.
     val_env = DummyVecEnv([lambda: Monitor(make_env(
         val_df, args, seed, 0, random_start=False,
-        episode_length=len(val_df))())])
+        episode_length=None)())])
 
     model = PPO(
         "MlpPolicy", train_env, seed=seed, verbose=1,
