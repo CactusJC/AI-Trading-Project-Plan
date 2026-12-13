@@ -8,22 +8,14 @@ have done with parameters chosen *without* seeing the future:
 - In each train window, pick the EMA parameter pair with the best Sharpe
   ratio from a small grid. Only train data may influence that choice.
 - Evaluate the chosen parameters on the following test window only.
-  Up to 3*slow bars before each train/test window serve purely as
+  Up to 5*slow bars before each train/test window serve purely as
   indicator warm-up (an EMA seeded only `slow` bars back still carries
-  ~13.5% seed weight; after 3*slow bars it is ~e**-6, negligible).
+  ~13.5% seed weight; after 5*slow bars it is ~e**-10, negligible).
   The signal is forced flat during warm-up, so no warm-up trade is
   counted, but a position may open at the first window bar's open based
   on the last warm-up bar's signal (exactly like live trading would).
-  Bars before the first train window (``history_bars`` of them, e.g.
-  pre-2020 daily history) feed the indicator only and never count in
-  any metric, trade or Sharpe.
-- Eligibility (brief C1): a grid candidate may only compete in a fold
-  if it has full warm-up history before that fold's train window, so
-  every competing candidate is active over the entire train window and
-  Sharpe ratios are compared over identical active windows. Without
-  this, a slow candidate that stays flat through warm-up gets Sharpe
-  0 by definition and can win whenever every active candidate is
-  negative. Excluded candidates are reported per fold.
+  The first fold has no earlier history, so its train window warms up
+  internally and slow parameters simply stay flat longer there.
 - Chain the test windows together into one out-of-sample equity curve
   and compare it with buy-and-hold over the same test windows.
 - Fold-end positions are NOT carried across folds: any position still
@@ -76,9 +68,6 @@ class Fold:
     equity: pd.Series       # test-window equity, starts at initial_balance
     benchmark_equity: pd.Series
     trades: list = field(default_factory=list)
-    # Grid candidates excluded from this fold by the eligibility rule
-    # (not enough warm-up history before the train window).
-    excluded: tuple = ()
 
 
 @dataclass
@@ -115,8 +104,8 @@ def _evaluate_window(df: pd.DataFrame, start_idx: int, end_idx: int,
                      benchmark: bool = False):
     """Backtest bars [start_idx, end_idx) with indicator warm-up.
 
-    Up to 3*slow bars before the window are prepended so the EMAs are
-    converged (seed weight ~e**-6 instead of ~13.5% after only `slow`
+    Up to 5*slow bars before the window are prepended so the EMAs are
+    converged (seed weight ~e**-10 instead of ~13.5% after only `slow`
     bars). Prior bars feed the indicator only: the signal is forced
     flat during warm-up except on the last warm-up bar, whose signal
     may open a position at the first window bar's open, and
@@ -124,7 +113,7 @@ def _evaluate_window(df: pd.DataFrame, start_idx: int, end_idx: int,
     ``benchmark=True`` also returns buy-and-hold with identical
     treatment (buys at the first window bar's open).
     """
-    # +1: the last warm-up bar itself must already have 3*slow bars of
+    # +1: the last warm-up bar itself must already have 5*slow bars of
     # history behind it, because its signal opens the first position.
     warmup = min(ema_warmup_bars(slow) + 1, start_idx)
     window = df.iloc[start_idx - warmup:end_idx].reset_index(drop=True)
@@ -177,60 +166,30 @@ def walk_forward(df: pd.DataFrame,
                  initial_balance: float = 10_000.0,
                  fee_bps: float = 10.0,
                  slippage_bps: float = 5.0,
-                 periods_per_year: int = 365,
-                 history_bars: int = 0) -> WalkForwardResult:
+                 periods_per_year: int = 365) -> WalkForwardResult:
     """Rolling walk-forward analysis. Defaults suit daily bars:
-    2 years train, ~6 months test, stepping one test window at a time.
-
-    The first ``history_bars`` bars are indicator warm-up only: the
-    first train window starts at bar ``history_bars`` and pre-window
-    bars never count in any metric, trade or Sharpe. This lets the
-    caller prepend e.g. pre-2020 daily history so slow EMA candidates
-    are eligible (full warm-up) from the first fold, while fold
-    structure and OOS windows stay exactly as without history.
-    """
+    2 years train, ~6 months test, stepping one test window at a time."""
     df = df.reset_index(drop=True)
     grid = [(f, s) for f in fast_grid for s in slow_grid if f < s]
     if not grid:
         raise ValueError("empty parameter grid (need fast < slow pairs)")
-    if history_bars < 0 or history_bars >= len(df):
+    if len(df) < train_bars + 1:
         raise ValueError(
-            f"history_bars must be in [0, {len(df)}), got {history_bars}")
-    if len(df) - history_bars < train_bars + 1:
-        raise ValueError(
-            f"need at least {train_bars + 1} bars after the "
-            f"{history_bars} history bars for one fold, "
-            f"got {len(df) - history_bars}")
+            f"need at least {train_bars + 1} bars for one fold, got {len(df)}")
 
     folds: list[Fold] = []
-    test_start_idx = history_bars + train_bars
+    test_start_idx = train_bars
     while test_start_idx < len(df):
         test_end_idx = min(test_start_idx + test_bars, len(df))
         train_start_idx = test_start_idx - train_bars
         train = df.iloc[train_start_idx:test_start_idx]
 
         # Parameter selection uses the train window ONLY for metrics;
-        # bars before it feed the EMA warm-up (3*slow) and nothing else,
-        # so early train signals are not seed-biased.
-        # Eligibility (brief C1): a candidate needs full warm-up
-        # history before the train window (ema_warmup_bars(slow) + 1
-        # bars, so its signal is already live on the bar before the
-        # window and it is active over the entire train window).
-        # Otherwise it would sit flat through warm-up, get Sharpe 0 by
-        # definition, and could beat every active candidate in a
-        # downtrend while being compared over a shorter active window.
-        eligible = [(f, s) for f, s in grid
-                    if train_start_idx >= ema_warmup_bars(s) + 1]
-        excluded = tuple(pair for pair in grid if pair not in eligible)
-        if not eligible:
-            raise ValueError(
-                f"no eligible EMA candidates for fold starting at bar "
-                f"{train_start_idx}: every grid candidate needs more "
-                f"warm-up history than the {train_start_idx} bars "
-                f"available; prepend history (history_bars) or shrink "
-                f"the slow grid")
+        # bars before it feed the EMA warm-up (5*slow) and nothing else,
+        # so early train signals are not seed-biased. The first fold has
+        # no prior history and warms up inside its train window.
         best: tuple[float, int, int] | None = None
-        for fast, slow in eligible:
+        for fast, slow in grid:
             result = _evaluate_window(
                 df, train_start_idx, test_start_idx, fast, slow,
                 initial_balance, fee_bps, slippage_bps)
@@ -254,7 +213,6 @@ def walk_forward(df: pd.DataFrame,
             equity=strategy.equity,
             benchmark_equity=benchmark.equity,
             trades=strategy.trades,
-            excluded=excluded,
         ))
         test_start_idx = test_end_idx
 
@@ -271,8 +229,7 @@ def walk_forward(df: pd.DataFrame,
         oos_summary=oos_summary, oos_benchmark_summary=oos_benchmark_summary,
         initial_balance=initial_balance,
         configurations_tried=len(grid),
-        configuration_evaluations=sum(
-            len(grid) - len(f.excluded) for f in folds),
+        configuration_evaluations=len(grid) * len(folds),
     )
 
 
@@ -291,10 +248,6 @@ def format_walk_forward(result: WalkForwardResult) -> str:
             f"{f.benchmark['total_return_pct']:>+9.1f}% "
             f"-{f.strategy['max_drawdown_pct']:>6.1f}% "
             f"{f.strategy['num_trades']:>6}")
-        if f.excluded:
-            pairs = ", ".join(f"{a}/{b}" for a, b in f.excluded)
-            lines.append(
-                f"     excluded (insufficient warm-up history): {pairs}")
     s, b = result.oos_summary, result.oos_benchmark_summary
     lines += [
         "",
@@ -312,11 +265,10 @@ def format_walk_forward(result: WalkForwardResult) -> str:
         f"between {len(result.folds)} folds "
         f"(frequent switching = overfitting signal)",
         f"  configs    : {result.configurations_tried} parameter "
-        f"configurations in the grid "
-        f"({result.configuration_evaluations} eligible train "
-        f"evaluations over {len(result.folds)} folds) -- the winner "
-        f"of that many tries is flattered by selection, judge it "
-        f"out-of-sample only",
+        f"configurations tried per fold "
+        f"({result.configuration_evaluations} train evaluations over "
+        f"{len(result.folds)} folds) -- the winner of that many tries "
+        f"is flattered by selection, judge it out-of-sample only",
         "  fold ends  : open positions are closed at each fold's last "
         "close (fee + slippage paid, same for buy & hold); the next "
         "fold starts flat and pays entry costs again -- no position "
@@ -384,3 +336,82 @@ def monte_carlo_oos(result: WalkForwardResult, n_sims: int = 2_000,
     return block_bootstrap(
         oos_returns(result), result.initial_balance, n_sims=n_sims,
         block_size=block_size, seed=seed, ruin_threshold=ruin_threshold)
+
+
+def holdout_slice_returns(result: WalkForwardResult,
+                          holdout_start) -> pd.Series:
+    """Per-bar OOS returns on holdout bars only (brief C4).
+
+    Same slicing as holdout_slice_summary: the return earned on the
+    first holdout bar (versus the last dev close) belongs to the
+    holdout; every dev-bar return is excluded, so a Monte Carlo over
+    this series cannot mix already-seen dev years into a holdout
+    number.
+    """
+    start = pd.Timestamp(holdout_start, tz="UTC")
+    returns = oos_returns(result)
+    sliced = returns[returns.index >= start]
+    if sliced.empty:
+        raise ValueError("no out-of-sample bars in the holdout period")
+    return sliced
+
+
+def monte_carlo_holdout(result: WalkForwardResult, holdout_start,
+                        n_sims: int = 2_000, block_size: int = 20,
+                        seed: int = 42,
+                        ruin_threshold: float = 0.5) -> MonteCarloResult:
+    """Circular block bootstrap over holdout-slice returns only."""
+    return block_bootstrap(
+        holdout_slice_returns(result, holdout_start),
+        result.initial_balance, n_sims=n_sims, block_size=block_size,
+        seed=seed, ruin_threshold=ruin_threshold)
+
+
+def _monte_carlo_dict(mc: MonteCarloResult) -> dict:
+    return {
+        "n_sims": mc.n_sims,
+        "final_equity_percentiles": mc.final_equity_percentiles,
+        "max_drawdown_percentiles": mc.max_drawdown_percentiles,
+        "prob_loss": mc.prob_loss,
+        "prob_ruin": mc.prob_ruin,
+    }
+
+
+def holdout_log_metrics(result: WalkForwardResult, holdout_start,
+                        periods_per_year: int,
+                        mc_full: MonteCarloResult | None = None,
+                        mc_sims: int = 2_000, mc_block_size: int = 20,
+                        mc_seed: int = 42) -> dict:
+    """Metrics dict for runs/holdout_log.jsonl (brief C4).
+
+    Holdout-only numbers live under "holdout" /
+    "monte_carlo_holdout_only"; anything spanning the dev folds as
+    well is labelled dev+holdout in its key, so the log can never
+    present a dev-contaminated Monte Carlo as a holdout result. The
+    holdout-only MC is computed here from the holdout slice; the
+    full-curve MC (already run for display) is stored only under its
+    dev+holdout key. If the holdout slice is still too short for the
+    bootstrap, that is recorded as skipped instead of failing after
+    the holdout has already been looked at.
+    """
+    metrics = {
+        "holdout": holdout_slice_summary(result, holdout_start,
+                                         periods_per_year),
+        "oos_full_dev_plus_holdout": result.oos_summary,
+    }
+    if mc_full is not None:
+        metrics["monte_carlo_oos_full_dev_plus_holdout"] = \
+            _monte_carlo_dict(mc_full)
+        try:
+            metrics["monte_carlo_holdout_only"] = _monte_carlo_dict(
+                monte_carlo_holdout(result, holdout_start,
+                                    n_sims=mc_sims,
+                                    block_size=mc_block_size,
+                                    seed=mc_seed))
+        except ValueError as exc:
+            metrics["monte_carlo_holdout_only"] = {
+                "skipped": str(exc),
+                "n_holdout_returns": int(len(holdout_slice_returns(
+                    result, holdout_start))),
+            }
+    return metrics

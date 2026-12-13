@@ -29,6 +29,7 @@ from trading_ai_project.backtesting import (
 from trading_ai_project.backtesting.engine import ema_warmup_bars
 from trading_ai_project.backtesting.walkforward import (
     format_walk_forward,
+    holdout_log_metrics,
     holdout_slice_summary,
     monte_carlo_oos,
     walk_forward,
@@ -127,8 +128,10 @@ def main() -> None:
                              block_size=args.mc_block_size,
                              seed=args.mc_seed)
         print()
-        print(format_monte_carlo(mc, args.initial,
-                                 label="out-of-sample"))
+        print(format_monte_carlo(
+            mc, args.initial,
+            label=("out-of-sample, dev+holdout" if args.holdout
+                   else "out-of-sample")))
     if args.holdout:
         # Log holdout-only metrics: the full OOS summary mixes the
         # already-seen dev folds with the fresh holdout.
@@ -140,20 +143,17 @@ def main() -> None:
               f"max drawdown -{hs['max_drawdown_pct']:.1f}% "
               f"(buy & hold "
               f"{holdout_metrics['buy_and_hold']['total_return_pct']:+.1f}%)")
+        # Brief C4: the logged Monte Carlo is holdout-slice only;
+        # the full-curve MC above spans dev+holdout and is stored
+        # under a key that says so, never as a holdout number.
         log_path = append_holdout_log({
             "script": "walkforward.py", "symbol": args.symbol,
             "interval": args.interval, "args": vars(args),
-            "metrics": {"holdout": holdout_metrics,
-                        "oos_full_dev_plus_holdout": result.oos_summary,
-                        **({"monte_carlo_oos": {
-                            "n_sims": mc.n_sims,
-                            "final_equity_percentiles":
-                                mc.final_equity_percentiles,
-                            "max_drawdown_percentiles":
-                                mc.max_drawdown_percentiles,
-                            "prob_loss": mc.prob_loss,
-                            "prob_ruin": mc.prob_ruin,
-                        }} if mc is not None else {})},
+            "metrics": holdout_log_metrics(
+                result, HOLDOUT_START,
+                PERIODS_PER_YEAR[args.interval], mc_full=mc,
+                mc_sims=args.mc_sims, mc_block_size=args.mc_block_size,
+                mc_seed=args.mc_seed),
         })
         print(f"Holdout run logged to {log_path}")
 

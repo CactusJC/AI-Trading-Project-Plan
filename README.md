@@ -241,7 +241,7 @@ log-return instead of raw currency change.
 pip install torch --index-url https://download.pytorch.org/whl/cpu  # CPU is fine
 pip install -r requirements-rl.txt
 python train_ppo.py                                   # BTCUSDT 15m, 2020-2025, 1M steps
-python train_ppo.py --seeds 0 1 2 --n-envs 8          # always train several seeds
+python train_ppo.py --seeds 0 1 2 3 4 --n-envs 8      # >= 5 seeds for a verdict
 python evaluate_ppo.py --model runs/ppo/seed_0/best/best_model.zip
 ```
 
@@ -305,10 +305,14 @@ baselines and identical costs — including the exit cost for a position
 still open at the end of the slice, which the baselines also pay. The
 report shows a per-seed table, median and IQR of return/Sharpe/max
 drawdown, and how many seeds beat each baseline. The verdict rule is
-fixed in advance: **"edge" only if a strict majority of seeds beat
-EMA 20/50 and the median seed return beats EMA 20/50; otherwise
-"no edge".** No models trained yet means no numbers here — the script
-says so plainly instead of crashing.
+fixed in advance (brief C3): **"inconclusive" with fewer than 5 seeds;
+"edge" only if a strict majority of seeds beat EMA 20/50 on BOTH total
+return and Sharpe AND the median seed beats it on both; otherwise
+"no edge".** Return alone is not enough — in a bull period an agent
+that is simply long more often would pass that. The report lists each
+criterion with a tick or a blank so a failed verdict shows why. No
+models trained yet means no numbers here — the script says so plainly
+instead of crashing.
 
 ### Trainen met Docker (Unraid)
 
@@ -364,7 +368,12 @@ already been looked at, so it is no longer a clean test. Everything from
   is skipped with a warning.
 - Every holdout run is appended to `runs/holdout_log.jsonl` (timestamp,
   model/args, metrics) so peeking stays visible. Treat each look as spent:
-  the more often you check the holdout, the less it proves.
+  the more often you check the holdout, the less it proves. Logged
+  metrics are holdout-only; anything spanning the dev folds too (the
+  full walk-forward OOS curve and its Monte Carlo) is stored under a
+  key that says `dev_plus_holdout`, and the Monte Carlo in the log is
+  bootstrapped from the holdout slice only (`monte_carlo_holdout_only`,
+  brief C4).
 
 ## Tests
 
