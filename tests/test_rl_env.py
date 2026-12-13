@@ -4,8 +4,7 @@ import pandas as pd
 import pytest
 
 from trading_ai_project.rl.env import TradingEnv
-from trading_ai_project.rl.features import (
-    FEATURE_NAMES, WARMUP_BARS, compute_features)
+from trading_ai_project.rl.features import FEATURE_NAMES, WARMUP_BARS, compute_features
 
 
 def make_df(closes, opens=None):

@@ -21,7 +21,7 @@ RUN pip install --upgrade pip \
  && pip install -r requirements-rl.txt -r requirements-backtest.txt
 
 # Only the code needed for training/evaluation/backtesting.
-COPY train_ppo.py evaluate_ppo.py backtest_montecarlo.py walkforward.py ./
+COPY train_ppo.py evaluate_ppo.py evaluate_seeds.py backtest_montecarlo.py walkforward.py ./
 COPY trading_ai_project/ ./trading_ai_project/
 
 # Data cache and training output live on volumes (see docker-compose.yml),

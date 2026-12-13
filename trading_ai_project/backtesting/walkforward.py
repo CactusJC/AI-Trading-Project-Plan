@@ -30,7 +30,10 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from .engine import (
-    BacktestResult, ema_crossover_signal, ema_warmup_bars, run_backtest,
+    BacktestResult,
+    ema_crossover_signal,
+    ema_warmup_bars,
+    run_backtest,
 )
 from .metrics import summarise
 from .montecarlo import MonteCarloResult, block_bootstrap

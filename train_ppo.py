@@ -63,8 +63,8 @@ def parse_args(argv=None):
 
 def require_sb3():
     try:
-        import stable_baselines3  # noqa: F401
         import gymnasium  # noqa: F401
+        import stable_baselines3  # noqa: F401
     except ImportError:
         sys.exit(
             "stable-baselines3/gymnasium not installed. Install with:\n"
@@ -120,8 +120,7 @@ def tensorboard_dir(out: Path) -> str | None:
 
 def train_one_seed(args, train_df, val_df, seed: int) -> Path:
     from stable_baselines3 import PPO
-    from stable_baselines3.common.callbacks import (
-        CheckpointCallback, EvalCallback)
+    from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
     from stable_baselines3.common.env_util import make_vec_env
     from stable_baselines3.common.monitor import Monitor
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv

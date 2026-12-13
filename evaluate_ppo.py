@@ -20,15 +20,19 @@ from __future__ import annotations
 import argparse
 import sys
 
-import numpy as np
 import pandas as pd
 
 from trading_ai_project.backtesting import (
-    HOLDOUT_START, append_holdout_log, ema_crossover_signal,
-    ema_warmup_bars, format_summary, run_backtest, summarise)
+    HOLDOUT_START,
+    append_holdout_log,
+    ema_crossover_signal,
+    ema_warmup_bars,
+    format_summary,
+    run_backtest,
+    summarise,
+)
 from trading_ai_project.backtesting.engine import BacktestResult
-from trading_ai_project.rl.common import (
-    INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series)
+from trading_ai_project.rl.common import INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series
 from trading_ai_project.rl.env import TradingEnv
 from trading_ai_project.rl.features import WARMUP_BARS
 

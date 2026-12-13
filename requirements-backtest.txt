@@ -1,5 +1,5 @@
 # Lightweight dependencies for backtesting + Monte Carlo only.
-# The RL training stack (torch/stable-baselines3/TA-Lib) stays in requirements.txt.
+# RL training deps: requirements-rl.txt. Legacy deps: requirements-legacy.txt.
 numpy>=1.26
 pandas>=2.0
 matplotlib>=3.8

@@ -10,8 +10,12 @@ import pytest
 
 from trading_ai_project.backtesting import data as data_mod
 from trading_ai_project.backtesting.data import (
-    DEV_END, HOLDOUT_START, append_holdout_log, download_klines,
-    last_complete_month_end, resolve_data_end,
+    DEV_END,
+    HOLDOUT_START,
+    append_holdout_log,
+    download_klines,
+    last_complete_month_end,
+    resolve_data_end,
 )
 
 
@@ -54,7 +58,6 @@ def _row(ts_ms, price=100.0):
 
 def test_unpublished_month_404_is_skipped(monkeypatch, tmp_path):
     jan26 = int(pd.Timestamp("2026-01-01", tz="UTC").timestamp() * 1000)
-    feb26 = int(pd.Timestamp("2026-02-01", tz="UTC").timestamp() * 1000)
 
     class Resp:
         def __enter__(self):
@@ -116,9 +119,7 @@ def test_holdout_log_appended(tmp_path):
 
 
 def test_holdout_slice_summary_isolates_holdout():
-    import numpy as np
-    from trading_ai_project.backtesting.walkforward import (
-        WalkForwardResult, holdout_slice_summary)
+    from trading_ai_project.backtesting.walkforward import WalkForwardResult, holdout_slice_summary
     idx = pd.date_range("2025-12-30", periods=5, freq="1D", tz="UTC")
     # Dev part doubles, holdout part is flat: holdout return must be 0%.
     equity = pd.Series([10_000, 20_000, 20_000, 20_000, 20_000], index=idx)
