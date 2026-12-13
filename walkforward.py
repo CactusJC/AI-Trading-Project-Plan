@@ -18,7 +18,8 @@ from __future__ import annotations
 import argparse
 from datetime import date
 
-from trading_ai_project.backtesting import download_klines
+from trading_ai_project.backtesting import (
+    HOLDOUT_START, append_holdout_log, download_klines)
 from trading_ai_project.backtesting.walkforward import (
     format_walk_forward, walk_forward,
 )
@@ -31,7 +32,14 @@ def main() -> None:
     ap.add_argument("--symbol", default="BTCUSDT")
     ap.add_argument("--interval", default="1d", choices=sorted(PERIODS_PER_YEAR))
     ap.add_argument("--start", default="2020-01-01")
-    ap.add_argument("--end", default="2025-12-31")
+    ap.add_argument("--end", default=None,
+                    help="default: 2025-12-31 (dev) or last complete "
+                         "month with --holdout; dev end is clamped to "
+                         "2025-12-31")
+    ap.add_argument("--holdout", action="store_true",
+                    help="extend the walk-forward into the fresh 2026+ "
+                         "holdout; the run is logged to "
+                         "runs/holdout_log.jsonl")
     ap.add_argument("--train-bars", type=int, default=730,
                     help="train window in bars (default 730 = 2y of daily)")
     ap.add_argument("--test-bars", type=int, default=182,
@@ -45,9 +53,13 @@ def main() -> None:
 
     df, quality = download_klines(
         args.symbol, args.interval,
-        date.fromisoformat(args.start), date.fromisoformat(args.end),
-        cache_dir=args.cache_dir,
+        date.fromisoformat(args.start),
+        date.fromisoformat(args.end) if args.end else None,
+        cache_dir=args.cache_dir, holdout=args.holdout,
     )
+    if args.holdout and quality.end.date() < HOLDOUT_START:
+        raise SystemExit("No holdout bars loaded; is a complete 2026 "
+                         "month published yet?")
     print(f"Data: {args.symbol} {args.interval}, {quality.rows} bars, "
           f"{quality.start.date()} .. {quality.end.date()}, "
           f"missing bars: {quality.missing_bars}")
@@ -62,6 +74,14 @@ def main() -> None:
         periods_per_year=PERIODS_PER_YEAR[args.interval],
     )
     print(format_walk_forward(result))
+    if args.holdout:
+        log_path = append_holdout_log({
+            "script": "walkforward.py", "symbol": args.symbol,
+            "interval": args.interval, "args": vars(args),
+            "metrics": {"oos": result.oos_summary,
+                        "buy_and_hold": result.oos_benchmark_summary},
+        })
+        print(f"Holdout run logged to {log_path}")
 
     if args.plot:
         import matplotlib

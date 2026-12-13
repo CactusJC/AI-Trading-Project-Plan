@@ -19,15 +19,22 @@ PERIODS_PER_YEAR = {
 }
 
 
-def load_data(symbol: str, interval: str, start: str, end: str,
-              cache_dir: str = "data/cache") -> pd.DataFrame:
+def load_data(symbol: str, interval: str, start: str,
+              end: str | None = None, cache_dir: str = "data/cache",
+              holdout: bool = False) -> pd.DataFrame:
+    """Load klines under holdout discipline (see backtesting.data).
+
+    Without ``holdout=True`` the end is clamped to 2025-12-31, so training
+    and dev evaluation can never touch 2026+ bars.
+    """
     if interval == "1m":
         print("WARNING: 1m data is mostly noise and fees/slippage will "
               "eat almost any edge; training will also be very slow. "
               "Consider 5m or 15m.")
     df, quality = download_klines(
-        symbol, interval, date.fromisoformat(start), date.fromisoformat(end),
-        cache_dir=cache_dir)
+        symbol, interval, date.fromisoformat(start),
+        date.fromisoformat(end) if end else None,
+        cache_dir=cache_dir, holdout=holdout)
     print(f"Data: {symbol} {interval}, {quality.rows} bars, "
           f"{quality.start.date()} .. {quality.end.date()}, "
           f"missing bars: {quality.missing_bars}")
