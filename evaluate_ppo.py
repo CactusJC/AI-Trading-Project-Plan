@@ -32,7 +32,13 @@ from trading_ai_project.backtesting import (
     summarise,
 )
 from trading_ai_project.backtesting.engine import BacktestResult
-from trading_ai_project.rl.common import INTERVALS, PERIODS_PER_YEAR, load_data, split_time_series
+from trading_ai_project.rl.common import (
+    INTERVALS,
+    PERIODS_PER_YEAR,
+    check_feature_version,
+    load_data,
+    split_time_series,
+)
 from trading_ai_project.rl.env import TradingEnv
 from trading_ai_project.rl.features import WARMUP_BARS
 
@@ -217,6 +223,10 @@ def main(argv=None) -> None:
     except ImportError:
         sys.exit("stable-baselines3 not installed. Install with:\n"
                  "    pip install -r requirements-rl.txt")
+    try:
+        check_feature_version(args.model)
+    except ValueError as exc:
+        sys.exit(str(exc))
     df = load_data(args.symbol, args.interval, args.start, args.end,
                    args.cache_dir, holdout=args.holdout)
     try:

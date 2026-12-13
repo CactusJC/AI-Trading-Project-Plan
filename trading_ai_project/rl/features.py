@@ -5,13 +5,27 @@ policy acting on the observation at *t* can never peek at the future.
 Features are scaled to roughly [-1, 1] (clipped) so PPO sees stable inputs
 regardless of the absolute price level — the main flaw of the old env,
 which fed raw prices/indicators to the network. No TA-Lib needed.
+
+Feature version 2 (A6): every scale is relative to rolling volatility
+instead of a fixed constant, so the same feature means the same thing on
+15m and on 1d bars. Version 1 divided volatility by a fixed 0.005 (it
+saturated at 1.0 on daily bars) and used fixed multipliers for the EMA
+distances and range. Models trained on version 1 must not be evaluated
+with version 2 observations; train_ppo.py records FEATURE_VERSION in
+config.json and the evaluators refuse a mismatch.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-WARMUP_BARS = 100  # longest rolling window used below
+FEATURE_VERSION = 2
+
+# 5x the slowest EMA span (50), matching the backtest warm-up rule: after
+# 5*span bars the EMA seed price carries only ~e^-10 weight, so features at
+# the first usable bar are not biased by where the series happened to
+# start. Also covers the 100-bar rolling volatility/volume windows.
+WARMUP_BARS = 250
 
 FEATURE_NAMES = [
     "logret_1_z",      # 1-bar log return / rolling volatility
@@ -21,7 +35,7 @@ FEATURE_NAMES = [
     "close_vs_ema50",  # close/EMA50 - 1, scaled
     "ema20_vs_ema50",  # EMA20/EMA50 - 1, scaled (trend)
     "rsi14",           # (RSI14 - 50) / 50
-    "volatility_20",   # rolling std of log returns, scaled
+    "volatility_ratio",  # log(vol20 / vol100), scaled
     "range_pct",       # (high - low) / close, scaled
     "volume_z",        # log-volume z-score vs rolling window
 ]
@@ -47,23 +61,30 @@ def compute_features(df: pd.DataFrame) -> np.ndarray:
     """
     close, high, low, volume = df["close"], df["high"], df["low"], df["volume"]
     logret = np.log(close / close.shift(1))
-    vol = logret.rolling(WARMUP_BARS).std().replace(0, np.nan)
+    vol = logret.rolling(100).std().replace(0, np.nan)
+    vol20 = logret.rolling(20).std()
     ema20 = close.ewm(span=20, adjust=False).mean()
     ema50 = close.ewm(span=50, adjust=False).mean()
     log_vol = np.log1p(volume)
-    vol_mean = log_vol.rolling(WARMUP_BARS).mean()
-    vol_std = log_vol.rolling(WARMUP_BARS).std().replace(0, np.nan)
+    vol_mean = log_vol.rolling(100).mean()
+    vol_std = log_vol.rolling(100).std().replace(0, np.nan)
 
     feats = pd.DataFrame({
         "logret_1_z": _clip(logret / vol),
         "logret_8_z": _clip(np.log(close / close.shift(8)) / (vol * np.sqrt(8))),
         "logret_32_z": _clip(np.log(close / close.shift(32)) / (vol * np.sqrt(32))),
-        "close_vs_ema20": _clip((close / ema20 - 1) * 20),
-        "close_vs_ema50": _clip((close / ema50 - 1) * 10),
-        "ema20_vs_ema50": _clip((ema20 / ema50 - 1) * 20),
+        # EMA distances in units of the move expected over the EMA span
+        # (vol * sqrt(span)): interval-independent, unlike fixed
+        # multipliers that saturate on slow intervals.
+        "close_vs_ema20": _clip((close / ema20 - 1) / (vol * np.sqrt(20))),
+        "close_vs_ema50": _clip((close / ema50 - 1) / (vol * np.sqrt(50))),
+        "ema20_vs_ema50": _clip((ema20 / ema50 - 1) / (vol * np.sqrt(50))),
         "rsi14": ((_rsi(close) - 50) / 50).clip(-1, 1),
-        "volatility_20": _clip(logret.rolling(20).std() / 0.005, 0, 3),
-        "range_pct": _clip((high - low) / close * 20, 0, 3),
+        # Short vs long volatility: >0 means the market just got wilder
+        # than its own recent norm, on any interval.
+        "volatility_ratio": _clip(np.log(vol20 / vol)),
+        # Bar range in units of typical bar volatility.
+        "range_pct": _clip(((high - low) / close) / vol, 0, 3),
         "volume_z": _clip((log_vol - vol_mean) / vol_std),
     })[FEATURE_NAMES]
 
