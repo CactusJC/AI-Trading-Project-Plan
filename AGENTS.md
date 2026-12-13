@@ -28,10 +28,13 @@ Legacy code (old gym_env, TA-Lib, LN Markets client) is kept but unused.
 - Tests run offline (synthetic data, no network, no torch for env tests).
 - README results are only changed after a real rerun; put the exact command next to the numbers.
 - One PR per task, branched from `feature-ai-trading-bot`, with tests; never push to the default branch.
+- A PR that changes result numbers in the README must explain in its description
+  WHY they changed: which folds, parameters or trades moved, old vs new, and
+  which code change caused it. "Reran, new numbers" is not enough.
 
 ## A. Methodology (priority order)
 
-A1. Fresh holdout (2026)
+A1. Fresh holdout (2026) — done in #20
 - Dev data stays 2020-01-01..2025-12-31 (the 2025 test slice has already been
   looked at, so it is no longer a clean test).
 - Add a final holdout from 2026-01-01 to the last complete month. Make the
@@ -42,7 +45,8 @@ A1. Fresh holdout (2026)
   args, metrics) to `runs/holdout_log.jsonl` so peeking is visible.
 - Accept: holdout is unreachable by default; test proves dev/holdout don't overlap.
 
-A2. EMA warm-up too short (walk-forward)
+A2. EMA warm-up too short (walk-forward) — done in #21; superseded by C1
+    (5×slow left x/100 and x/200 flat in the early folds, see C1)
 - With `ewm(adjust=False)`, after exactly `slow` bars the first price still has
   (1-2/(s+1))^s ≈ e^-2 ≈ 13.5% weight, for any span. Signals at the start of
   every train and test window are biased.
@@ -52,26 +56,26 @@ A2. EMA warm-up too short (walk-forward)
 - Accept: test that the signal at test start matches the signal computed on the
   full history; existing no-lookahead/fold-boundary tests still pass.
 
-A3. Monte Carlo on out-of-sample returns
+A3. Monte Carlo on out-of-sample returns — done in #22
 - backtest_montecarlo.py bootstraps in-sample returns from a bull market, so
   "P(loss) 2.4%" is optimistic. Add MC on the chained walk-forward OOS returns
   (`walkforward.py --mc`). Label the in-sample MC output as in-sample.
 - Use a circular or stationary bootstrap: block starts are now uniform on
   [0, n-block], so the last bars are underrepresented.
 
-A4. Multi-seed evaluation
+A4. Multi-seed evaluation — done in #23; verdict rule tightened in C3
 - New `evaluate_seeds.py`: run every `runs/ppo/seed_*/best/best_model.zip` on the
   same test slice with the existing aligned baselines.
 - Output a per-seed table, median and IQR of return/Sharpe/max DD, and the count of
   seeds beating EMA 20/50 and buy-and-hold. Verdict is "no edge" unless a clear
   majority beats EMA 20/50.
 
-A5. Evaluation fairness
+A5. Evaluation fairness — done in #23
 - `run_policy` ends with an open position and pays no exit cost; `run_backtest`
   baselines do. Charge the exit cost at the end of evaluation (reporting only,
   not in training reward).
 
-A6. Interval-dependent feature scaling (rl/features.py)
+A6. Interval-dependent feature scaling (rl/features.py) — done in #25
 - `volatility_20` divides by a fixed 0.005 and saturates at 1.0 on 1d (and
   partly 4h); `close_vs_ema*` use fixed multipliers. Normalise by rolling
   volatility instead (e.g. vol20/vol100, (close/ema-1)/vol).
@@ -91,17 +95,17 @@ A7. Smaller items — done in #26, except optional PPO walk-forward retraining: 
 
 ## B. Repo hygiene
 
-B1. Remove these from tracking with `git rm --cached` (already in .gitignore):
+B1. — done in #24. Remove these from tracking with `git rm --cached` (already in .gitignore):
     ta-lib-0.4.0-src.tar.gz, ta-lib-0.4.0-src.tar.gz.1, ta-lib/config.status,
     trading_ai_project.egg-info/, trading_ai_project/database/trading_data.db,
     trading_ai_project/performance.png, trading_ai_project/models/ppo_trading_agent.zip
-B2. Move legacy code to `legacy/` (gym_env.py, train_agent.py, evaluate_agent.py,
+B2. — done in #24. Move legacy code to `legacy/` (gym_env.py, train_agent.py, evaluate_agent.py,
     backtest.py, root test_*.py, main.py, config.yaml, utils/, api/, pine_scripts/,
     database/, install.sh, verify_install.py, inspect_client.py, etc.) after
     checking nothing in the new code imports it. Rename requirements.txt
     (CUDA pins, pyodbc, ln-markets) to requirements-legacy.txt.
 B3. Replace setup.py with pyproject.toml; scripts must not depend on the cwd. — done in #27 (stacked on #26)
-B4. GitHub Actions: pytest with requirements-backtest.txt + gymnasium (no torch),
+B4. — done in #24. GitHub Actions: pytest with requirements-backtest.txt + gymnasium (no torch),
     plus ruff. Run on PRs to the default branch.
 B5. backtest_montecarlo.py has its own PERIODS_PER_YEAR without 5m/15m; use one
     shared constant from the backtesting package. — done in #27 (stacked on #26)
@@ -110,7 +114,75 @@ B6. Low priority: run_backtest loops with `.iloc` per bar (slow on 15m). Switch
 B7. Stale branches (ppo-training-script, finish-backtest-montecarlo,
     fix-codex-pr16-review): list them for the owner; do not delete without approval.
 
-## Suggested order
-A1 → A2 → A3 → A4/A5 together → B1/B2/B4 → A6 → the rest.
+## C. Review follow-ups (Dec 2026)
 
-When a task is done, mark it here (e.g. "A1 — done in #NN") in the same PR.
+C1. Walk-forward warm-up handicaps slow EMAs in early folds (fixes A2) — HIGH
+- Problem: with 5×slow warm-up and data starting 2020-01-01, EMA x/200 needs
+  1000 bars of history. In folds 1–2 (test 2022) it is flat for the WHOLE
+  730-bar train window, gets Sharpe 0 by definition, and can still be selected
+  (it wins whenever every active candidate has a negative Sharpe). In folds 3–6
+  it is active for only ~94–640 of 730 train bars, x/100 is partly flat in
+  folds 1–3, and Sharpe is compared across unequal active windows. The README
+  drop from +89.1% to +15.1% (#21) is mostly 2022 H2 (5/100 flat 0% → 10/50
+  −33.1%) and 2023 H1 (20/200 +33.9% → 30/50 +22.1%), i.e. likely this
+  artifact, not evidence that re-optimising hurts.
+- Fix:
+  1. Load daily history from 2017-08-01 (first BTCUSDT month on Binance) as
+     indicator warm-up ONLY. Fold structure, metrics and OOS windows stay
+     exactly as now (first train window starts 2020-01-01, first test 2022 H1),
+     so results stay comparable. Pre-2020 bars never count in any metric,
+     trade or Sharpe.
+  2. Set EMA_WARMUP_MULTIPLIER to 3 (seed weight ~e^-6 ≈ 0.25%, negligible).
+     Leave rl.features.WARMUP_BARS (250) unchanged so trained models stay valid.
+  3. Eligibility: a grid candidate may only compete in a fold if it has full
+     warm-up history before that fold's train window, so every competing
+     candidate is active over the entire train window. Report excluded
+     candidates per fold.
+- Accept: test that with warm-up history every eligible candidate's signal is
+  live from the first train bar; test that an ineligible candidate is never
+  selected; rerun `python walkforward.py` and update the README with a per-fold
+  old-vs-new table explaining every change (see the README rule in Invariants).
+  Revisit the "re-optimising actively hurt" conclusion based on the rerun.
+
+C2. Calibrate the 0.1% missing-bar limit on real data (from A7) — HIGH, do first
+- The limit was only tested on synthetic data. If Binance outages in 2020–2021
+  exceed 0.1% of 15m bars, `load_data` raises and default PPO training no
+  longer starts.
+- Run on real data for 1m, 15m, 1h, 4h, 1d over 2020-01-01..2025-12-31 and put
+  missing_pct + largest gaps for each in the PR description and README.
+- If any interval used by default exceeds the limit: do NOT change the
+  threshold or the gap handling yourself. Report the numbers and stop; the
+  owner decides how gaps are handled.
+
+C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4)
+- Now "edge" = strict majority beats EMA 20/50 on total return + median beats
+  it. In a bull period an agent that is simply long more often passes that.
+- New three-state verdict:
+  - "inconclusive" if fewer than 5 seeds;
+  - "edge" only if a strict majority beats EMA 20/50 on BOTH total return and
+    Sharpe AND the median seed beats it on both;
+  - otherwise "no edge".
+- Accept: tests for all three outcomes, including a high-return/low-Sharpe case
+  that must not be "edge".
+
+C4. Holdout log must not mix dev and holdout Monte Carlo (from A3)
+- `walkforward.py --holdout --mc` logs a Monte Carlo over the full 2022–2026 OOS
+  curve inside the holdout log. Run the MC for the log on the holdout slice
+  only (same slicing as `holdout_slice_summary`), and if the full-curve MC is
+  kept, store it under a key that says dev+holdout.
+
+## Suggested order
+C2 → C1 → C3 → C4 → B7.
+
+When a task is done, mark it here (e.g. "C1 — done in #NN") in the same PR.
+
+## Review guidelines
+For every PR, besides normal code review, check:
+- If README result numbers changed: does the PR description explain which
+  folds/parameters/trades moved and which code change caused it? If not, flag it.
+- Does any signal or feature use data after bar t, or fill at anything other
+  than the open of t+1?
+- Do strategy and baselines pay the same costs over the same bars?
+- Can holdout (2026+) data be loaded without an explicit `--holdout`?
+- Do comparisons (parameter selection, seed verdicts) compare candidates over
+  the same bars and on risk-adjusted terms, not only total return?
