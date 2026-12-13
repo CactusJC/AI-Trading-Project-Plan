@@ -115,23 +115,85 @@ Honest interpretation:
   +89% over four years is the more believable figure — and it still comes
   with a −43% drawdown.
 
-## RL agent (existing)
+## PPO agent (new training script)
 
-The original PPO agent lives in `trading_ai_project/env/gym_env.py` with
-training/evaluation scripts at the repo root:
+A ready-to-run PPO setup on a rebuilt Gymnasium environment
+(`trading_ai_project/rl/`), fixing the old env's flaws: observations are
+normalised causal features (returns vs rolling volatility, EMA ratios,
+RSI, volume z-score — no TA-Lib), actions execute at the next bar's open
+(no lookahead, same rule as the backtest engine), every position change
+pays the same fees+slippage as the backtest, and the reward is portfolio
+log-return instead of raw currency change.
 
 ```bash
-pip install -r requirements.txt   # heavy: torch, stable-baselines3, TA-Lib
-python train_agent.py
-python evaluate_agent.py
-python backtest.py                # random-action smoke test of the env
+pip install torch --index-url https://download.pytorch.org/whl/cpu  # CPU is fine
+pip install -r requirements-rl.txt
+python train_ppo.py                                   # BTCUSDT 15m, 2020-2025, 1M steps
+python train_ppo.py --seeds 0 1 2 --n-envs 8          # always train several seeds
+python evaluate_ppo.py --model runs/ppo/seed_0/best/best_model.zip
 ```
 
-Known limitations of the RL path: observations are unnormalised, the reward
-is raw currency change, slippage scales with shares² (negligible at these
-sizes), and the bundled daily dataset is old on-chain data. The backtesting
-package above is the recommended way to evaluate any strategy — including a
-future RL policy — before trusting it.
+No GPU needed: PPO with a small MLP is bottlenecked by environment
+simulation, which is CPU work. Expect roughly tens of minutes per seed
+for 1M timesteps on a decent multi-core CPU (machine-dependent estimate;
+the env itself runs ~30k steps/s/core). Data downloads automatically
+from the same Binance public archive and is cached.
+
+### Which timeframe?
+
+| Interval | Bars 2020–2025 | Verdict |
+|---|---|---|
+| 1m | ~3.15M | Mostly noise; a 15 bps round trip needs a >0.15% move just to break even, far above the typical 1-minute move. Training crawls. Allowed, but warned. |
+| 5m | ~630k | Usable if you want more experience per episode. |
+| **15m (default)** | **~210k** | Good balance: enough bars, moves large enough vs costs. |
+| 1h | ~52k | Fine too; fewer, cleaner decisions. |
+
+### Honest evaluation rules
+
+- Data is split chronologically 70/15/15 into train/validation/test.
+  Model selection uses validation; the test slice stays untouched until
+  `evaluate_ppo.py`, which compares against buy-and-hold **and** the
+  EMA 20/50 baseline with identical costs, plus a per-window breakdown.
+- Train multiple seeds and look at the spread. One lucky seed is not a
+  strategy.
+- If the agent does not beat the EMA baseline out-of-sample, it has not
+  learned anything worth trading. For trading RL that is the most common
+  outcome — set expectations accordingly.
+- No live trading, no API keys, no orders anywhere in this code. Do not
+  connect a trained model to real money based on a backtest.
+
+The original agent (`trading_ai_project/env/gym_env.py`, `train_agent.py`,
+`evaluate_agent.py`, `backtest.py`) is kept for reference; its
+unnormalised observations, raw-currency reward, negligible slippage and
+TA-Lib dependency are why the new env exists.
+
+### Trainen met Docker (Unraid)
+
+Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
+Docker de schoonste route: niets installeren op de host, training 's nachts
+laten draaien, resultaten op een volume.
+
+```bash
+git clone https://github.com/CactusJC/AI-Trading-Project-Plan.git
+cd AI-Trading-Project-Plan
+git checkout ppo-training-script   # of main zodra de PR gemerged is
+docker compose build               # eerste keer duurt even; image is enkele GB (torch)
+docker compose run --rm train      # defaults: 15m, seeds 0 1 2, 16 parallelle envs
+```
+
+- De eerste run downloadt de Binance-data naar `./data/cache` op de host;
+  modellen, logs en config komen in `./runs`. Beide blijven bewaard als de
+  container stopt.
+- Argumenten achter het commando vervangen de defaults, bijv.
+  `docker compose run --rm train --seeds 0 1 2 3 --n-envs 24 --timesteps 2000000`.
+  Stem `--n-envs` af op het aantal cores dat je wilt inzetten; in
+  `docker-compose.yml` staan uitcommentarieerde voorbeelden voor
+  `cpus`/`cpuset`/`mem_limit`, en op Unraid kun je de container ook in de
+  Docker-UI aan cores pinnen zodat je andere services er geen last van hebben.
+- Evalueren kan met dezelfde image:
+  `docker compose --profile eval run --rm evaluate --model runs/ppo/seed_0/best/best_model.zip`
+- Geen GPU-reservering en geen netwerkpoorten: dit is puur CPU-batchwerk.
+  De container draait als non-root user.
 
 ## Tests
 
@@ -140,5 +202,8 @@ python -m pytest tests/ -q   # no network needed
 ```
 
 Covers the data parser/validator, no-lookahead execution, fee/slippage
-accounting, metrics, Monte Carlo determinism, and walk-forward fold
-boundaries, parameter-selection isolation and OOS chaining.
+accounting, metrics, Monte Carlo determinism, walk-forward fold
+boundaries, parameter-selection isolation and OOS chaining, and the RL
+env (feature causality/normalisation, cost accounting, reward correctness,
+episode termination). RL env tests need only gymnasium+numpy+pandas, no
+torch.
