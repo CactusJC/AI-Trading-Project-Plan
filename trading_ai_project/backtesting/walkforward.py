@@ -18,6 +18,17 @@ have done with parameters chosen *without* seeing the future:
   internally and slow parameters simply stay flat longer there.
 - Chain the test windows together into one out-of-sample equity curve
   and compare it with buy-and-hold over the same test windows.
+- Fold-end positions are NOT carried across folds: any position still
+  open at a fold's last bar is closed at that bar's close, paying fee +
+  slippage (the engine's end-of-run exit), and the next fold starts
+  flat, paying entry costs again if its signal is long. Buy-and-hold
+  pays the same fold-end exit + re-entry, so the comparison stays fair.
+  This costs one extra round trip per fold boundary where a position
+  is open, in exchange for folds that are independent and chainable.
+  Note it is not guaranteed conservative: closing at the fold-end
+  close and reopening at the next fold's first open also skips the
+  close-to-open move between folds, which helps when that gap is down
+  and hurts when it is up.
 
 If the in-sample optimum keeps changing from fold to fold, or the
 out-of-sample result collapses versus the in-sample backtest, that is
@@ -67,6 +78,10 @@ class WalkForwardResult:
     oos_summary: dict
     oos_benchmark_summary: dict
     initial_balance: float
+    # Multiple-testing transparency (brief A7): how many parameter
+    # configurations were tried per fold, and in total across folds.
+    configurations_tried: int = 0
+    configuration_evaluations: int = 0
 
     @property
     def param_changes(self) -> int:
@@ -213,6 +228,8 @@ def walk_forward(df: pd.DataFrame,
         oos_benchmark_equity=oos_benchmark,
         oos_summary=oos_summary, oos_benchmark_summary=oos_benchmark_summary,
         initial_balance=initial_balance,
+        configurations_tried=len(grid),
+        configuration_evaluations=len(grid) * len(folds),
     )
 
 
@@ -247,6 +264,15 @@ def format_walk_forward(result: WalkForwardResult) -> str:
         f"{result.distinct_params}, changed {result.param_changes}x "
         f"between {len(result.folds)} folds "
         f"(frequent switching = overfitting signal)",
+        f"  configs    : {result.configurations_tried} parameter "
+        f"configurations tried per fold "
+        f"({result.configuration_evaluations} train evaluations over "
+        f"{len(result.folds)} folds) -- the winner of that many tries "
+        f"is flattered by selection, judge it out-of-sample only",
+        "  fold ends  : open positions are closed at each fold's last "
+        "close (fee + slippage paid, same for buy & hold); the next "
+        "fold starts flat and pays entry costs again -- no position "
+        "is carried across folds",
     ]
     return "\n".join(lines)
 

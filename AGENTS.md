@@ -78,7 +78,7 @@ A6. Interval-dependent feature scaling (rl/features.py)
 - This changes observations: add `FEATURE_VERSION`, save it in config.json, and
   refuse to evaluate a model trained on a different version.
 
-A7. Smaller items
+A7. Smaller items — done in #26, except optional PPO walk-forward retraining: skipped, it needs torch/SB3 in the loop and cannot be tested offline without them; the fixed 70/15/15 split plus multi-seed evaluation stays the PPO protocol for now.
 - Walk-forward closes every position at each fold end and reopens it next fold,
   which costs an extra round trip. Either carry positions across folds or
   document the cost.

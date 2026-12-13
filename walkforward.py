@@ -76,7 +76,10 @@ def main() -> None:
                          "month published yet?")
     print(f"Data: {args.symbol} {args.interval}, {quality.rows} bars, "
           f"{quality.start.date()} .. {quality.end.date()}, "
-          f"missing bars: {quality.missing_bars}")
+          f"missing bars: {quality.missing_bars} "
+          f"({quality.missing_pct:.3f}%)")
+    if quality.gap_report():
+        print(f"  {quality.gap_report()}")
     print(f"Walk-forward: train {args.train_bars} bars, "
           f"test {args.test_bars} bars, EMA grid fast 5/10/20/30 x "
           f"slow 30/50/100/200, chosen on train Sharpe\n")

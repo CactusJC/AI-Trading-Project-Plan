@@ -54,7 +54,13 @@ def main() -> None:
     print(f"Data: {args.symbol} {args.interval}, {quality.rows} bars, "
           f"{quality.start.date()} .. {quality.end.date()}, "
           f"duplicates removed: {quality.duplicates_removed}, "
-          f"missing bars: {quality.missing_bars}")
+          f"missing bars: {quality.missing_bars} "
+          f"({quality.missing_pct:.3f}%)")
+    if quality.gap_report():
+        print(f"  {quality.gap_report()}")
+    print(f"Configurations tried: 1 (single EMA {args.fast}/{args.slow}, "
+          f"no parameter search -- if you picked these after trying "
+          f"others, that selection is not in these numbers)")
 
     signal = ema_crossover_signal(df, args.fast, args.slow)
     strategy = run_backtest(df, signal, args.initial, args.fee_bps, args.slippage_bps)

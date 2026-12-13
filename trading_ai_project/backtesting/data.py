@@ -7,13 +7,16 @@ reproducible. Files are cached on disk so repeat runs work offline.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import time
+import warnings
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import numpy as np
@@ -77,6 +80,15 @@ COLUMNS = [
 ]
 
 
+# Largest tolerated share of missing bars on intraday data (brief A7).
+# Above this, gaps would silently distort returns/Sharpe, so loading
+# fails loudly instead of producing quietly wrong numbers.
+MAX_MISSING_FRACTION_INTRADAY = 0.001  # 0.1%
+
+INTERVAL_FREQ = {"1d": "1D", "4h": "4h", "1h": "1h", "30m": "30min",
+                 "15m": "15min", "5m": "5min", "1m": "1min"}
+
+
 @dataclass
 class DataQuality:
     rows: int
@@ -84,6 +96,29 @@ class DataQuality:
     end: pd.Timestamp
     duplicates_removed: int
     missing_bars: int
+    expected_bars: int = 0
+    # (gap_start, gap_end, missing_bars) for the largest gaps, biggest first.
+    largest_gaps: tuple = ()
+
+    @property
+    def missing_fraction(self) -> float:
+        return self.missing_bars / self.expected_bars if self.expected_bars else 0.0
+
+    @property
+    def missing_pct(self) -> float:
+        return self.missing_fraction * 100
+
+    def gap_report(self) -> str:
+        """Human-readable largest gaps, '' when the data is complete.
+
+        Accepted gaps (below the intraday limit, or daily) still matter:
+        the backtest treats the bars around a gap as consecutive, so
+        where the holes are must be visible in every run's output.
+        """
+        if not self.largest_gaps:
+            return ""
+        return ("largest gaps: " + ", ".join(
+            f"{a}..{b} ({n} bars)" for a, b, n in self.largest_gaps))
 
 
 def parse_klines_csv(raw: bytes) -> pd.DataFrame:
@@ -112,8 +147,18 @@ def parse_klines_csv(raw: bytes) -> pd.DataFrame:
     return out
 
 
-def validate_ohlcv(df: pd.DataFrame, interval: str = "1d") -> tuple[pd.DataFrame, DataQuality]:
-    """Sort, de-duplicate and sanity-check OHLCV data. Raises on bad data."""
+def validate_ohlcv(df: pd.DataFrame, interval: str = "1d",
+                   max_missing_fraction: float = MAX_MISSING_FRACTION_INTRADAY,
+                   ) -> tuple[pd.DataFrame, DataQuality]:
+    """Sort, de-duplicate and sanity-check OHLCV data. Raises on bad data.
+
+    Missing bars are counted against the full expected grid between the
+    first and last bar, and the largest gaps are reported in the returned
+    DataQuality. Intraday data with more than ``max_missing_fraction``
+    (default 0.1%) missing bars is rejected: silently bridging gaps
+    would distort per-bar returns. Daily data only warns, since a few
+    missing days in early archives should not block a backtest outright.
+    """
     if df.empty:
         raise ValueError("empty dataset")
     before = len(df)
@@ -130,18 +175,74 @@ def validate_ohlcv(df: pd.DataFrame, interval: str = "1d") -> tuple[pd.DataFrame
         raise ValueError("high below open/close/low in dataset")
     if (df["low"] > df[["open", "close", "high"]].min(axis=1)).any():
         raise ValueError("low above open/close/high in dataset")
-    freq = {"1d": "1D", "4h": "4h", "1h": "1h", "30m": "30min",
-            "15m": "15min", "5m": "5min", "1m": "1min"}.get(interval)
+    freq = INTERVAL_FREQ.get(interval)
     missing = 0
+    expected_bars = len(df)
+    largest_gaps: tuple = ()
     if freq:
         expected = pd.date_range(df["timestamp"].iloc[0], df["timestamp"].iloc[-1],
                                  freq=freq, tz="UTC")
-        missing = int(len(expected) - len(df))
+        expected_bars = len(expected)
+        missing = int(expected_bars - len(df))
+        if missing:
+            step = expected[1] - expected[0] if expected_bars > 1 else None
+            gaps = []
+            stamps = df["timestamp"]
+            for prev, nxt in zip(stamps.iloc[:-1], stamps.iloc[1:]):
+                gap_bars = int(round((nxt - prev) / step)) - 1 if step else 0
+                if gap_bars > 0:
+                    gaps.append((prev + step, nxt - step, gap_bars))
+            largest_gaps = tuple(sorted(gaps, key=lambda g: -g[2])[:5])
     quality = DataQuality(
         rows=len(df), start=df["timestamp"].iloc[0], end=df["timestamp"].iloc[-1],
         duplicates_removed=before - len(df), missing_bars=missing,
+        expected_bars=expected_bars, largest_gaps=largest_gaps,
     )
+    if missing and quality.missing_fraction > max_missing_fraction:
+        detail = (f"{missing} of {expected_bars} bars missing "
+                  f"({quality.missing_pct:.3f}% > "
+                  f"{max_missing_fraction * 100:.3f}% limit); largest gaps: "
+                  + ", ".join(f"{a}..{b} ({n} bars)"
+                              for a, b, n in largest_gaps))
+        if interval == "1d":
+            warnings.warn(f"daily data has gaps: {detail}", stacklevel=2)
+        else:
+            raise ValueError(f"too many missing {interval} bars: {detail}")
     return df, quality
+
+
+def _fetch_bytes(url: str, retries: int = 3, backoff: float = 1.0,
+                 opener=None, sleep=time.sleep) -> bytes:
+    """GET ``url`` with exponential-backoff retries on transient errors.
+
+    Retries HTTP 429/5xx and connection errors; other HTTP errors
+    (notably 404 for an unpublished month) raise immediately.
+    """
+    opener = opener or urlopen
+    for attempt in range(retries + 1):
+        try:
+            with opener(url, timeout=60) as resp:  # noqa: S310 - fixed Binance host
+                return resp.read()
+        except HTTPError as exc:
+            if exc.code != 429 and exc.code < 500:
+                raise
+            last = exc
+        except (URLError, TimeoutError, OSError) as exc:
+            last = exc
+        if attempt == retries:
+            raise last
+        sleep(backoff * 2 ** attempt)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _verify_checksum(name: str, payload: bytes, checksum_text: str) -> None:
+    """Verify ``payload`` against a Binance .CHECKSUM file's SHA256."""
+    expected = checksum_text.split()[0].strip().lower() if checksum_text.split() else ""
+    actual = hashlib.sha256(payload).hexdigest()
+    if not expected or actual != expected:
+        raise ValueError(
+            f"SHA256 checksum mismatch for {name}: expected {expected or '?'}, "
+            f"got {actual}; refusing to cache/use a corrupt download")
 
 
 def _months(start: date, end: date):
@@ -174,17 +275,33 @@ def download_klines(symbol: str = "BTCUSDT", interval: str = "1d",
     for year, month in _months(start, end):
         name = f"{symbol}-{interval}-{year}-{month:02d}.zip"
         path = cache / name
+        checksum_path = cache / f"{name}.CHECKSUM"
+        if path.exists() and checksum_path.exists():
+            # Offline integrity check of the cached file against the
+            # checksum saved when it was downloaded.
+            _verify_checksum(name, path.read_bytes(),
+                             checksum_path.read_text(encoding="utf-8"))
         if not path.exists():
             url = f"{BASE_URL}/{symbol}/{interval}/{name}"
             try:
-                with urlopen(url, timeout=60) as resp:  # noqa: S310 - fixed Binance host
-                    path.write_bytes(resp.read())
+                payload = _fetch_bytes(url)
             except HTTPError as exc:
                 if exc.code == 404:
                     print(f"WARNING: {name} not published yet (404); "
                           f"ending data at the last available month.")
                     continue
                 raise
+            # Verify against Binance's published SHA256 when available
+            # before anything is cached; a mismatch aborts the load.
+            try:
+                checksum_text = _fetch_bytes(f"{url}.CHECKSUM").decode("utf-8")
+            except (HTTPError, URLError, OSError, UnicodeDecodeError) as exc:
+                print(f"WARNING: no checksum available for {name} "
+                      f"({exc}); using download unverified.")
+            else:
+                _verify_checksum(name, payload, checksum_text)
+                checksum_path.write_text(checksum_text, encoding="utf-8")
+            path.write_bytes(payload)
         with zipfile.ZipFile(path) as zf:
             csv_name = zf.namelist()[0]
             frames.append(parse_klines_csv(zf.read(csv_name)))
