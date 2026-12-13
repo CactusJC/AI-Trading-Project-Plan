@@ -16,7 +16,7 @@ from .metrics import format_summary, max_drawdown, summarise
 from .montecarlo import MonteCarloResult, block_bootstrap, format_monte_carlo
 from .walkforward import (
     Fold, WalkForwardResult, format_walk_forward, holdout_slice_summary,
-    walk_forward,
+    monte_carlo_oos, oos_returns, walk_forward,
 )
 
 __all__ = [
@@ -25,6 +25,7 @@ __all__ = [
     "append_holdout_log", "block_bootstrap", "buy_and_hold",
     "download_klines", "last_complete_month_end", "resolve_data_end",
     "ema_crossover_signal", "ema_warmup_bars", "format_monte_carlo", "format_summary",
+    "monte_carlo_oos", "oos_returns",
     "format_walk_forward", "holdout_slice_summary", "max_drawdown", "parse_klines_csv", "run_backtest",
     "summarise", "validate_ohlcv", "walk_forward",
 ]

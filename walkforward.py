@@ -8,6 +8,7 @@ from backtest_montecarlo.py: a big gap means overfitting.
 
 Examples:
     python walkforward.py                          # BTCUSDT 1d, 2020-2025
+    python walkforward.py --mc                     # + Monte Carlo on OOS returns
     python walkforward.py --train-bars 730 --test-bars 182 --plot wf.png
 
 Data comes from data.binance.vision (no API key). Research tooling, not
@@ -19,9 +20,10 @@ import argparse
 from datetime import date
 
 from trading_ai_project.backtesting import (
-    HOLDOUT_START, append_holdout_log, download_klines)
+    HOLDOUT_START, append_holdout_log, download_klines, format_monte_carlo)
 from trading_ai_project.backtesting.walkforward import (
-    format_walk_forward, holdout_slice_summary, walk_forward,
+    format_walk_forward, holdout_slice_summary, monte_carlo_oos,
+    walk_forward,
 )
 
 PERIODS_PER_YEAR = {"1d": 365, "4h": 365 * 6, "1h": 365 * 24, "1m": 365 * 24 * 60}
@@ -48,6 +50,12 @@ def main() -> None:
     ap.add_argument("--fee-bps", type=float, default=10.0, help="fee per side, bps")
     ap.add_argument("--slippage-bps", type=float, default=5.0)
     ap.add_argument("--cache-dir", default="data/cache")
+    ap.add_argument("--mc", action="store_true",
+                    help="Monte Carlo (circular block bootstrap) on the "
+                         "chained out-of-sample returns")
+    ap.add_argument("--mc-sims", type=int, default=2_000)
+    ap.add_argument("--mc-block-size", type=int, default=20)
+    ap.add_argument("--mc-seed", type=int, default=42)
     ap.add_argument("--plot", default=None, help="optional PNG path for OOS curves")
     args = ap.parse_args()
 
@@ -74,6 +82,14 @@ def main() -> None:
         periods_per_year=PERIODS_PER_YEAR[args.interval],
     )
     print(format_walk_forward(result))
+    mc = None
+    if args.mc:
+        mc = monte_carlo_oos(result, n_sims=args.mc_sims,
+                             block_size=args.mc_block_size,
+                             seed=args.mc_seed)
+        print()
+        print(format_monte_carlo(mc, args.initial,
+                                 label="out-of-sample"))
     if args.holdout:
         # Log holdout-only metrics: the full OOS summary mixes the
         # already-seen dev folds with the fresh holdout.
@@ -89,7 +105,16 @@ def main() -> None:
             "script": "walkforward.py", "symbol": args.symbol,
             "interval": args.interval, "args": vars(args),
             "metrics": {"holdout": holdout_metrics,
-                        "oos_full_dev_plus_holdout": result.oos_summary},
+                        "oos_full_dev_plus_holdout": result.oos_summary,
+                        **({"monte_carlo_oos": {
+                            "n_sims": mc.n_sims,
+                            "final_equity_percentiles":
+                                mc.final_equity_percentiles,
+                            "max_drawdown_percentiles":
+                                mc.max_drawdown_percentiles,
+                            "prob_loss": mc.prob_loss,
+                            "prob_ruin": mc.prob_ruin,
+                        }} if mc is not None else {})},
         })
         print(f"Holdout run logged to {log_path}")
 
