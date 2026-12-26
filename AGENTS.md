@@ -175,8 +175,8 @@ C4. Holdout log must not mix dev and holdout Monte Carlo (from A3) — done in #
 ## D. PPO 15m results follow-ups (from #32, Dec 2026)
 
 Context: the first 5-seed run (#32) got verdict "edge" from the C3 rule, but
-the policies collapsed to constant actions: seeds 0/2/4 bought once and held
-(≈ buy-and-hold, −9.1% to −9.4% vs −9.6%), seed 1 made one trade, seed 3
+the policies collapsed to constant actions: seeds 0/2/4 stayed mostly long with few trades (2, 3 and 5 entries;
+≈ buy-and-hold, −9.1% to −9.4% vs −9.6%), seed 1 made one trade, seed 3
 stayed in cash. C3 only compared against EMA 20/50, which is a strawman on
 15m: 317 round trips × ~0.30% cost = 0.997^317 ≈ 0.39, so costs alone are
 about −61% (EMA's gross was roughly +8%). Any strategy that barely trades
