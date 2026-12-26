@@ -182,7 +182,7 @@ stayed in cash. C3 only compared against EMA 20/50, which is a strawman on
 about −61% (EMA's gross was roughly +8%). Any strategy that barely trades
 beats it. The C3 rule was wrong, not the agents' "skill".
 
-D1. Fix the verdict rule (evaluate_seeds.py) — HIGH
+D1. Fix the verdict rule (evaluate_seeds.py) — HIGH — done in this PR
 - "edge" only if a strict majority of seeds AND the median seed beat ALL
   of: buy-and-hold, cash (flat, 0% return), and EMA 20/50, on BOTH total
   return and Sharpe. Keep "inconclusive" below 5 seeds.
@@ -195,7 +195,7 @@ D1. Fix the verdict rule (evaluate_seeds.py) — HIGH
 - Accept: tests for each outcome, including exactly the #32 pattern
   (beats EMA, ≈ buy-and-hold, 0–5 trades) → must be "degenerate".
 
-D2. Correct the #32 write-up — HIGH, together with D1
+D2. Correct the #32 write-up — HIGH, together with D1 — done in this PR
 - Re-judge the existing results/ppo-15m-2026-12 JSONs with the D1 rule
   (no retraining; trades 0–5 already make every seed a constant policy).
 - Update SUMMARY.md and the README section: remove the bold **edge**,

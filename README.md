@@ -303,16 +303,18 @@ python evaluate_seeds.py --holdout          # 2026 holdout; run is logged
 Every seed is compared with the same aligned buy-and-hold and EMA 20/50
 baselines and identical costs — including the exit cost for a position
 still open at the end of the slice, which the baselines also pay. The
-report shows a per-seed table, median and IQR of return/Sharpe/max
-drawdown, and how many seeds beat each baseline. The verdict rule is
-fixed in advance (brief C3): **"inconclusive" with fewer than 5 seeds;
-"edge" only if a strict majority of seeds beat EMA 20/50 on BOTH total
-return and Sharpe AND the median seed beats it on both; otherwise
-"no edge".** Return alone is not enough — in a bull period an agent
-that is simply long more often would pass that. The report lists each
-criterion with a tick or a blank so a failed verdict shows why. No
-models trained yet means no numbers here — the script says so plainly
-instead of crashing.
+report shows a per-seed table (including exposure: % of test bars
+long), median and IQR of return/Sharpe/max drawdown, and how many
+seeds beat each baseline. The verdict rule is fixed in advance
+(brief D1, superseding C3): **"inconclusive" with fewer than 5 seeds;
+"degenerate (constant policy)" if a majority of seeds barely trade
+(exposure <5% or >95%, or fewer than 10 trades); "edge" only if a
+strict majority of seeds AND the median seed beat buy-and-hold, cash
+(flat, 0%) and EMA 20/50 on BOTH total return and Sharpe; otherwise
+"no edge".** C3 compared only against EMA 20/50, a strawman on 15m
+whose trade costs alone sink it, so a near-constant policy scored
+"edge" in the first run below. The report lists each criterion with
+a tick or a blank so a failed verdict shows why.
 
 ### First multi-seed results (Kaggle, 2026-12-26)
 
@@ -334,12 +336,16 @@ in `results/ppo-15m-2026-12/SUMMARY.md`. No holdout data was used.
 | Max drawdown (seeds) | 0.00–35.76% | 58.64% | 35.76% |
 | Trades (seeds) | 0–5 | 317 | 1 |
 
-Verdict by the C3 rule: **edge** — all 5 seeds beat EMA 20/50 on both
-return and Sharpe, and so does the median seed. Honestly read, that
-edge is mostly *not trading like EMA*: the agents made 0–5 trades,
-three seeds tracked buy-and-hold (same 35.76% drawdown), one stayed
-flat, and none made money by trading. It shows the policy avoided the
-EMA baseline's failure mode on this slice, not a tradeable edge.
+Verdict, re-judged under the D1 rule: **degenerate (constant
+policy)**. This section originally reported "edge" under the C3 rule,
+which compared only against EMA 20/50; the numbers above are
+unchanged, only the verdict rule was fixed (D1/D2) — EMA's 317 trades
+at ~0.30% round-trip cost lose ~61% to costs alone, so beating it
+proved nothing. The agents made 0–5 trades (every seed a constant
+policy; exposure was not recorded in these pre-D1 summaries), three
+seeds tracked buy-and-hold (same 35.76% drawdown), one stayed flat,
+and none beat cash or buy-and-hold on both return and Sharpe. No
+tradeable edge was shown.
 
 ### Trainen met Docker (Unraid)
 

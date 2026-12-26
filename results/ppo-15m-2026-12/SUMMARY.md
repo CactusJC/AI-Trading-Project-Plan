@@ -45,19 +45,26 @@ in git.
 
 Total training time: 5,027.5 s (~84 minutes) for all 5 seeds.
 
-## Verdict (brief C3)
+## Verdict (brief D1, re-judged; originally C3)
 
-**Edge** — by the pre-registered C3 rule: with 5 seeds, all 5 (a strict
-majority) beat EMA 20/50 on both total return and Sharpe, and the median
-seed (-9.13%, Sharpe -0.034) also beats EMA 20/50 (-58.35%, Sharpe
--3.190) on both.
+**Degenerate (constant policy)** — re-judged under the D1 rule
+without retraining. This file originally reported "edge" under the
+C3 rule, which compared only against EMA 20/50; all numbers above
+are unchanged, only the verdict rule was fixed. EMA 20/50 is a
+strawman on 15m: 317 round trips at ~0.30% cost lose ~61% to costs
+alone, so any barely-trading policy beats it. Every seed made 0–5
+trades, so every seed is a constant policy under D1 (exposure_pct
+was not recorded in these pre-D1 JSONs, so that check cannot be
+applied retroactively — the trade count alone decides). No seed
+beat cash (0%) and buy-and-hold (-9.64%) on both return and Sharpe,
+so there is no edge under D1 either way.
 
 ## Honest interpretation
 
 Read the verdict narrowly. The agents barely traded (0–5 trades on the
 test slice): three seeds ended close to buy-and-hold (-9.64%) with the
 identical 35.76% max drawdown, one seed stayed flat the whole slice
-(0 trades, 0.00%), and one made a single trade (-0.05%). The "edge" is
+(0 trades, 0.00%), and one made a single trade (-0.05%). Beating EMA was
 therefore mostly *not doing what EMA 20/50 did* — EMA churned 317 trades
 into a -58.35% loss on this slice — rather than evidence of profitable
 trading. No seed made money in absolute terms except by staying flat.

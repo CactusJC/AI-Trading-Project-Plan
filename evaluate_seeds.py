@@ -14,12 +14,15 @@ for a position still open at the end), and reports the spread across
 seeds instead of one lucky number.
 
 Verdict rule (explicit, so it cannot be negotiated after seeing the
-numbers; brief C3): "inconclusive" with fewer than 5 seeds; "edge"
-only if a strict majority of seeds beat EMA 20/50 on BOTH total return
-and Sharpe AND the median seed beats it on both; otherwise "no edge".
-Beating EMA on return alone is not enough: in a bull period an agent
-that is simply long more often would pass that. No live trading, no
-orders.
+numbers; brief D1, superseding C3): "inconclusive" with fewer than
+5 seeds; "degenerate (constant policy)" if a majority of seeds barely
+trade (exposure <5% or >95% of test bars long, or fewer than 10
+trades); "edge" only if a strict majority of seeds AND the median
+seed beat buy-and-hold, cash (flat, 0%) and EMA 20/50 on BOTH total
+return and Sharpe; otherwise "no edge". C3 compared only against EMA,
+a strawman on 15m whose trade costs alone sink it, so the first real
+run (#32) scored "edge" with near-constant policies. No live trading,
+no orders.
 """
 from __future__ import annotations
 
@@ -40,9 +43,16 @@ from trading_ai_project.rl.common import (
 
 SEED_RE = re.compile(r"seed_(\d+)$")
 
-# Below this many seeds no verdict is issued at all (brief C3): with
-# 3 seeds a "strict majority" is 2 lucky runs.
+# Below this many seeds no verdict is issued at all (brief C3/D1):
+# with 3 seeds a "strict majority" is 2 lucky runs.
 MIN_SEEDS_FOR_VERDICT = 5
+
+# Degenerate-policy bounds (brief D1): a seed long on <5% or >95% of
+# test bars, or entering fewer than 10 trades, is a constant policy.
+MIN_EXPOSURE_PCT = 5.0
+MAX_EXPOSURE_PCT = 95.0
+MIN_TRADES = 10
+CASH = {"total_return_pct": 0.0, "sharpe": 0.0}
 
 
 def parse_args(argv=None):
@@ -88,15 +98,31 @@ def _median_iqr(values) -> dict:
             "iqr": float(q3 - q1)}
 
 
+def is_constant_policy(row: dict) -> bool:
+    """True if a seed barely traded (brief D1 degenerate check).
+
+    ``exposure_pct`` may be absent in result rows recorded before D1;
+    the trade count alone then decides (the #32 seeds made 0-5 trades,
+    so they are constant policies either way).
+    """
+    if row["num_trades"] < MIN_TRADES:
+        return True
+    exposure = row.get("exposure_pct")
+    return exposure is not None and not (
+        MIN_EXPOSURE_PCT <= exposure <= MAX_EXPOSURE_PCT)
+
+
 def summarise_seeds(rows: list[dict], ema_metrics: dict,
                     buy_hold_metrics: dict) -> dict:
-    """Spread across seeds + the explicit three-state verdict (C3).
+    """Spread across seeds + the explicit verdict (brief D1).
 
     ``rows`` are per-seed metric dicts (total_return_pct, sharpe,
-    max_drawdown_pct, num_trades). "inconclusive" below
-    MIN_SEEDS_FOR_VERDICT seeds; "edge" requires a strict majority of
-    seeds beating EMA 20/50 on BOTH total return and Sharpe AND the
-    median seed beating it on both; otherwise "no edge". The
+    max_drawdown_pct, num_trades, exposure_pct). "inconclusive"
+    below MIN_SEEDS_FOR_VERDICT seeds; then the degenerate check: a
+    majority of constant policies is "degenerate (constant policy)",
+    never "edge". "edge" requires a strict majority of seeds AND
+    the median seed beating buy-and-hold, cash and EMA 20/50 on
+    BOTH total return and Sharpe; otherwise "no edge". The
     per-criterion booleans are returned so the report (and the
     holdout log) show exactly which criterion failed.
     """
@@ -104,24 +130,72 @@ def summarise_seeds(rows: list[dict], ema_metrics: dict,
         raise ValueError("no seed results to summarise")
     returns = [r["total_return_pct"] for r in rows]
     sharpes = [r["sharpe"] for r in rows]
-    ema_ret = ema_metrics["total_return_pct"]
-    ema_sharpe = ema_metrics["sharpe"]
-    bh_ret = buy_hold_metrics["total_return_pct"]
-    beating_ema = sum(1 for r in returns if r > ema_ret)
-    beating_ema_sharpe = sum(1 for s in sharpes if s > ema_sharpe)
-    beating_ema_both = sum(
+    baselines = {"ema": ema_metrics, "buy_and_hold": buy_hold_metrics,
+                 "cash": CASH}
+    base_ret = max(m["total_return_pct"] for m in baselines.values())
+    base_sharpe = max(m["sharpe"] for m in baselines.values())
+    beating = {
+        name: sum(1 for r in rows
+                  if r["total_return_pct"] > m["total_return_pct"]
+                  and r["sharpe"] > m["sharpe"])
+        for name, m in baselines.items()}
+    beating_all = sum(
         1 for r in rows
-        if r["total_return_pct"] > ema_ret and r["sharpe"] > ema_sharpe)
-    beating_bh = sum(1 for r in returns if r > bh_ret)
+        if r["total_return_pct"] > base_ret and r["sharpe"] > base_sharpe)
+    constant = sum(1 for r in rows if is_constant_policy(r))
     return_stats = _median_iqr(returns)
     sharpe_stats = _median_iqr(sharpes)
     criteria = {
         "enough_seeds": len(rows) >= MIN_SEEDS_FOR_VERDICT,
-        "majority_beats_ema_return_and_sharpe":
-            beating_ema_both * 2 > len(rows),
-        "median_beats_ema_return": return_stats["median"] > ema_ret,
-        "median_beats_ema_sharpe": sharpe_stats["median"] > ema_sharpe,
+        "majority_not_constant_policy": constant * 2 <= len(rows),
+        "majority_beats_all_baselines_return_and_sharpe":
+            beating_all * 2 > len(rows),
+        "median_beats_all_baselines_return":
+            return_stats["median"] > base_ret,
+        "median_beats_all_baselines_sharpe":
+            sharpe_stats["median"] > base_sharpe,
     }
+    if not criteria["enough_seeds"]:
+        verdict = "inconclusive"
+    elif not criteria["majority_not_constant_policy"]:
+        verdict = "degenerate (constant policy)"
+    elif all(criteria.values()):
+        verdict = "edge"
+    else:
+        verdict = "no edge"
+    summary = {
+        "n_seeds": len(rows),
+        "return_pct": return_stats,
+        "sharpe": sharpe_stats,
+        "max_drawdown_pct": _median_iqr(
+            [r["max_drawdown_pct"] for r in rows]),
+        "seeds_beating_ema": sum(
+            1 for r in returns if r > ema_metrics["total_return_pct"]),
+        "seeds_beating_ema_sharpe": sum(
+            1 for s in sharpes if s > ema_metrics["sharpe"]),
+        "seeds_beating_ema_return_and_sharpe": beating["ema"],
+        "seeds_beating_buy_and_hold": sum(
+            1 for r in returns
+            if r > buy_hold_metrics["total_return_pct"]),
+        "seeds_beating_buy_and_hold_return_and_sharpe":
+            beating["buy_and_hold"],
+        "seeds_beating_cash_return_and_sharpe": beating["cash"],
+        "seeds_beating_all_baselines_return_and_sharpe": beating_all,
+        "constant_policy_seeds": constant,
+        "ema_return_pct": ema_metrics["total_return_pct"],
+        "ema_sharpe": ema_metrics["sharpe"],
+        "buy_and_hold_return_pct": buy_hold_metrics["total_return_pct"],
+        "buy_and_hold_sharpe": buy_hold_metrics["sharpe"],
+        "cash_return_pct": CASH["total_return_pct"],
+        "cash_sharpe": CASH["sharpe"],
+        "verdict_criteria": criteria,
+        "verdict": verdict,
+    }
+    exposures = [r["exposure_pct"] for r in rows
+                 if r.get("exposure_pct") is not None]
+    if exposures:
+        summary["exposure_pct"] = _median_iqr(exposures)
+    return summary
     if not criteria["enough_seeds"]:
         verdict = "inconclusive"
     elif all(criteria.values()):
@@ -149,13 +223,16 @@ def summarise_seeds(rows: list[dict], ema_metrics: dict,
 def format_report(rows: list[dict], summary: dict) -> str:
     lines = [
         f"{'seed':<8}{'return':>10}{'Sharpe':>9}{'max DD':>10}"
-        f"{'trades':>8}  vs EMA / vs B&H",
+        f"{'trades':>8}{'exposure':>10}  vs EMA / vs B&H",
     ]
     for row in rows:
+        exposure = row.get("exposure_pct")
+        exposure_txt = (f"{exposure:>9.1f}%" if exposure is not None
+                        else f"{'n/a':>10}")
         lines.append(
             f"{row['seed']:<8}{row['total_return_pct']:>+9.1f}%"
             f"{row['sharpe']:>9.2f}{-row['max_drawdown_pct']:>+9.1f}%"
-            f"{row['num_trades']:>8}  "
+            f"{row['num_trades']:>8}{exposure_txt}  "
             f"{'beat' if row['total_return_pct'] > summary['ema_return_pct'] else 'lost'} / "
             f"{'beat' if row['total_return_pct'] > summary['buy_and_hold_return_pct'] else 'lost'}")
     for label, key, unit in (("return", "return_pct", "%"),
@@ -169,27 +246,37 @@ def format_report(rows: list[dict], summary: dict) -> str:
     lines.append(
         f"EMA 20/50 return: {summary['ema_return_pct']:+.1f}%  "
         f"Sharpe: {summary['ema_sharpe']:.2f}  "
-        f"buy-and-hold: {summary['buy_and_hold_return_pct']:+.1f}%")
+        f"buy-and-hold: {summary['buy_and_hold_return_pct']:+.1f}%  "
+        f"Sharpe: {summary['buy_and_hold_sharpe']:.2f}  cash: +0.0%")
     lines.append(
         f"seeds beating EMA 20/50: return "
         f"{summary['seeds_beating_ema']}/{summary['n_seeds']}, Sharpe "
         f"{summary['seeds_beating_ema_sharpe']}/{summary['n_seeds']}, "
         f"both {summary['seeds_beating_ema_return_and_sharpe']}/"
         f"{summary['n_seeds']}  beating buy-and-hold: "
-        f"{summary['seeds_beating_buy_and_hold']}/{summary['n_seeds']}")
+        f"{summary['seeds_beating_buy_and_hold']}/{summary['n_seeds']}  "
+        f"beating all baselines on both: "
+        f"{summary['seeds_beating_all_baselines_return_and_sharpe']}/"
+        f"{summary['n_seeds']}  constant-policy seeds: "
+        f"{summary['constant_policy_seeds']}/{summary['n_seeds']}")
     criteria = summary["verdict_criteria"]
     lines.append(
         f"Verdict: {summary['verdict']} "
         f"({summary['n_seeds']} seeds; edge requires >= "
-        f"{MIN_SEEDS_FOR_VERDICT} seeds, a strict majority beating "
-        f"EMA 20/50 on both return and Sharpe, and the median seed "
-        f"beating it on both)")
+        f"{MIN_SEEDS_FOR_VERDICT} seeds, no constant-policy majority, "
+        f"a strict majority beating buy-and-hold, cash and EMA 20/50 "
+        f"on both return and Sharpe, and the median seed beating all "
+        f"three on both)")
     for label, key in (
             (f"at least {MIN_SEEDS_FOR_VERDICT} seeds", "enough_seeds"),
-            ("strict majority beats EMA on return and Sharpe",
-             "majority_beats_ema_return_and_sharpe"),
-            ("median return beats EMA", "median_beats_ema_return"),
-            ("median Sharpe beats EMA", "median_beats_ema_sharpe")):
+            ("no constant-policy majority",
+             "majority_not_constant_policy"),
+            ("strict majority beats all baselines on return and Sharpe",
+             "majority_beats_all_baselines_return_and_sharpe"),
+            ("median return beats all baselines",
+             "median_beats_all_baselines_return"),
+            ("median Sharpe beats all baselines",
+             "median_beats_all_baselines_sharpe")):
         lines.append(f"  [{'x' if criteria[key] else ' '}] {label}")
     return "\n".join(lines)
 
