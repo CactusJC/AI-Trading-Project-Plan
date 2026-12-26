@@ -205,7 +205,7 @@ D2. Correct the #32 write-up — HIGH, together with D1 — done in #34
 D3. Record evaluation command and checkpoint — done in b6577e7 (best model,
     evaluate_ppo.evaluate_model, command in SUMMARY.md).
 
-D4. Diagnose the collapse before spending more compute
+D4. Diagnose the collapse before spending more compute — instrumented in this PR (diagnose_collapse.py); findings from the Kaggle run to be reported with D5 results
 - From the Kaggle version output (runs/seed_*/eval/evaluations.npz,
   checkpoints, tb/), per seed report: validation reward per evaluation,
   at which evaluation the best model was saved, policy entropy over
@@ -214,7 +214,7 @@ D4. Diagnose the collapse before spending more compute
   evaluations? Was validation a rising market, so "always long" won model
   selection? Report findings in the PR; change no training code in D4.
 
-D5. One targeted experiment: reward excess return over buy-and-hold
+D5. One targeted experiment: reward excess return over buy-and-hold — implemented in this PR; 1 seed x 200k Kaggle run pending
 - Add an env/train option `--reward {absolute,excess}`; default stays
   `absolute` so earlier runs remain reproducible. `excess` = agent log
   return minus the market's log return over the same bar (costs still

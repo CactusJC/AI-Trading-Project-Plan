@@ -21,7 +21,7 @@ RUN pip install --upgrade pip \
  && pip install -r requirements-rl.txt -r requirements-backtest.txt
 
 # Only the code needed for training/evaluation/backtesting.
-COPY train_ppo.py evaluate_ppo.py evaluate_seeds.py backtest_montecarlo.py walkforward.py ./
+COPY train_ppo.py evaluate_ppo.py evaluate_seeds.py diagnose_collapse.py backtest_montecarlo.py walkforward.py ./
 COPY trading_ai_project/ ./trading_ai_project/
 # Install the package (pyproject.toml) so imports work regardless of cwd.
 RUN pip install --no-deps -e .

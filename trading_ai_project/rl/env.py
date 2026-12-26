@@ -11,7 +11,11 @@ Design choices (fixing the old env's known flaws):
   per side, same as the backtest).
 - Reward is the log-return of portfolio equity over the bar (optionally
   scaled), not raw currency change, so it is comparable across price
-  levels and account sizes.
+  levels and account sizes. With reward_mode="excess" (brief D5) the
+  market's log return over the same bar (close t -> close t+1) is
+  subtracted, so always-long earns ~0 minus costs and only timing pays;
+  costs are still charged to the agent. Default "absolute" keeps
+  earlier runs reproducible.
 - Episodes are contiguous windows with a random start (training) or the
   full series (evaluation), so the agent cannot memorise one path. The end
   of a window is reported as `truncated` (a time limit), not `terminated`;
@@ -49,6 +53,7 @@ class TradingEnv(gym.Env):
         allow_short: bool = False,
         random_start: bool = True,
         reward_scale: float = 1.0,
+        reward_mode: str = "absolute",
     ):
         super().__init__()
         if len(df) <= WARMUP_BARS + 2:
@@ -73,6 +78,11 @@ class TradingEnv(gym.Env):
         self.allow_short = allow_short
         self.random_start = random_start
         self.reward_scale = float(reward_scale)
+        if reward_mode not in ("absolute", "excess"):
+            raise ValueError(
+                f'reward_mode must be "absolute" or "excess", '
+                f'got {reward_mode!r}')
+        self.reward_mode = reward_mode
         self._action_to_position = (
             {0: -1, 1: 0, 2: 1} if allow_short else {0: 0, 1: 1})
 
@@ -175,6 +185,10 @@ class TradingEnv(gym.Env):
 
         self._t = nxt
         reward = float(np.log(max(self._equity, 1e-12) / equity_before))
+        if self.reward_mode == "excess":
+            # Market log return over the same bar the agent just earned
+            # (gap close[t]->open[t+1] plus bar open[t+1]->close[t+1]).
+            reward -= float(np.log(self.closes[nxt] / self.closes[t]))
         reward *= self.reward_scale
         # Only a blown-up account is a true terminal state. Reaching the
         # episode window's end (or the end of the data) is a time limit:
