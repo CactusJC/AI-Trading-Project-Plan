@@ -200,28 +200,6 @@ def summarise_seeds(rows: list[dict], ema_metrics: dict,
     if exposures:
         summary["exposure_pct"] = _median_iqr(exposures)
     return summary
-    if not criteria["enough_seeds"]:
-        verdict = "inconclusive"
-    elif all(criteria.values()):
-        verdict = "edge"
-    else:
-        verdict = "no edge"
-    return {
-        "n_seeds": len(rows),
-        "return_pct": return_stats,
-        "sharpe": sharpe_stats,
-        "max_drawdown_pct": _median_iqr(
-            [r["max_drawdown_pct"] for r in rows]),
-        "seeds_beating_ema": beating_ema,
-        "seeds_beating_ema_sharpe": beating_ema_sharpe,
-        "seeds_beating_ema_return_and_sharpe": beating_ema_both,
-        "seeds_beating_buy_and_hold": beating_bh,
-        "ema_return_pct": ema_ret,
-        "ema_sharpe": ema_sharpe,
-        "buy_and_hold_return_pct": bh_ret,
-        "verdict_criteria": criteria,
-        "verdict": verdict,
-    }
 
 
 def format_report(rows: list[dict], summary: dict) -> str:
