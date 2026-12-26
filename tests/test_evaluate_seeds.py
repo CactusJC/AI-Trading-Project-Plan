@@ -225,7 +225,8 @@ def test_help_works_without_torch(capsys):
     with pytest.raises(SystemExit) as excinfo:
         evaluate_seeds.main(["--help"])
     assert excinfo.value.code == 0
-    assert "--holdout" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "--holdout" in out and "--json-out" in out
 
 
 # -- D1: degenerate check + all-baselines verdict -----------------------

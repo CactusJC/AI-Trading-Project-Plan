@@ -27,6 +27,7 @@ no orders.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -76,6 +77,9 @@ def parse_args(argv=None):
                     help="must match how the models were trained")
     ap.add_argument("--initial", type=float, default=10_000.0)
     ap.add_argument("--cache-dir", default="data/cache")
+    ap.add_argument("--json-out", default=None,
+                    help="also write per-seed rows (incl. exposure_pct), "
+                         "summary and baselines as JSON to this path")
     return ap.parse_args(argv)
 
 
@@ -343,6 +347,12 @@ def main(argv=None) -> int:
         models, test_df, history_df, args)
     print()
     print(format_report(rows, summary))
+    if args.json_out:
+        Path(args.json_out).write_text(json.dumps(
+            {"seeds": rows, "summary": summary,
+             "ema_20_50": ema_metrics,
+             "buy_and_hold": buy_hold_metrics}, indent=2))
+        print(f"Per-seed results written to {args.json_out}")
     if args.holdout:
         log_path = append_holdout_log({
             "script": "evaluate_seeds.py",
