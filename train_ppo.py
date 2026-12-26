@@ -54,6 +54,13 @@ def parse_args(argv=None):
     ap.add_argument("--gamma", type=float, default=0.99)
     ap.add_argument("--ent-coef", type=float, default=0.0)
     ap.add_argument("--reward-scale", type=float, default=1.0)
+    ap.add_argument("--reward", choices=("absolute", "excess"),
+                    default="absolute",
+                    help="absolute: equity log-return (default, earlier "
+                         "runs). excess (brief D5): minus market log "
+                         "return over the same bar, so always-long "
+                         "earns ~0 and only timing pays. Saved in "
+                         "config.json; evaluation metrics unchanged.")
     ap.add_argument("--eval-freq", type=int, default=50_000,
                     help="validation evaluation + checkpoint every N total "
                          "timesteps (summed over all parallel envs)")
@@ -86,7 +93,8 @@ def make_env(df, args, seed: int, rank: int, random_start: bool = True,
                             if episode_length is _USE_ARG_EPISODE_LENGTH
                             else episode_length),
             allow_short=args.allow_short, random_start=random_start,
-            reward_scale=args.reward_scale)
+            reward_scale=args.reward_scale,
+            reward_mode=getattr(args, "reward", "absolute"))
         env.reset(seed=seed + rank)
         return env
     return _init
