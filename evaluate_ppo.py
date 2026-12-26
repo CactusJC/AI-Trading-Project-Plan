@@ -101,18 +101,22 @@ def run_policy(model, df: pd.DataFrame, args) -> tuple[pd.Series, dict]:
                      allow_short=args.allow_short, random_start=False)
     obs, info = env.reset(seed=0)
     equities, stamps = [info["equity"]], [info["timestamp"]]
+    long_bars = steps = 0
     done = False
     while not done:
         action, _ = model.predict(obs, deterministic=True)
         obs, _reward, terminated, truncated, info = env.step(int(action))
         equities.append(info["equity"])
         stamps.append(info["timestamp"])
+        steps += 1
+        long_bars += info["position"] == 1
         done = terminated or truncated
     equity = pd.Series(equities, index=pd.DatetimeIndex(stamps),
                        name="equity")
     equity, exit_cost = apply_exit_cost(
         equity, info["position"], args.fee_bps, args.slippage_bps)
     info = {**info, "equity": float(equity.iloc[-1]),
+            "exposure_pct": 100.0 * long_bars / steps if steps else 0.0,
             "exit_cost": exit_cost,
             "total_costs": info["total_costs"] + exit_cost}
     return equity, info
@@ -207,6 +211,7 @@ def evaluate_model(model, test_df: pd.DataFrame, history_df, args) -> dict:
                                   initial_balance=args.initial)
     agent_metrics = summarise(agent_result, ppy)
     agent_metrics["num_trades"] = info["trades"]
+    agent_metrics["exposure_pct"] = info["exposure_pct"]
     benchmark, ema_result = aligned_baselines(test_df, args, history_df)
     return {
         "equity": equity, "info": info, "agent": agent_metrics,

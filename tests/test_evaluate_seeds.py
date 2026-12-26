@@ -1,4 +1,4 @@
-"""A4/A5: exit-cost fairness + multi-seed evaluation.
+"""A4/A5/D1: exit-cost fairness + multi-seed evaluation.
 
 Synthetic data and fake policies only; no network, no torch/SB3.
 """
@@ -95,9 +95,12 @@ def test_discover_seed_models(tmp_path):
     assert evaluate_seeds.discover_seed_models(tmp_path / "missing") == []
 
 
-def row(return_pct, sharpe=0.5, dd=20.0, trades=10):
+def row(return_pct, sharpe=0.5, dd=20.0, trades=20, exposure=50.0):
+    # Defaults are a genuinely trading policy (D1): >=10 trades and
+    # exposure inside 5-95%, so verdict tests are not degenerate.
     return {"total_return_pct": return_pct, "sharpe": sharpe,
-            "max_drawdown_pct": dd, "num_trades": trades}
+            "max_drawdown_pct": dd, "num_trades": trades,
+            "exposure_pct": exposure}
 
 
 EMA = {"total_return_pct": 10.0, "sharpe": 0.4}
@@ -129,13 +132,14 @@ def test_verdict_inconclusive_below_five_seeds():
 
 
 def test_verdict_edge_requires_return_and_sharpe():
-    # 5 seeds, strict majority + median beat EMA on both: edge.
-    rows = [row(20.0, 0.6), row(30.0, 0.7), row(25.0, 0.5),
+    # 5 seeds, strict majority + median beat EMA, buy-and-hold AND
+    # cash on both return and Sharpe (D1): edge.
+    rows = [row(40.0, 0.6), row(50.0, 0.7), row(45.0, 0.5),
             row(5.0, 0.1), row(0.0, 0.0)]
     summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
     assert summary["verdict"] == "edge"
     assert all(summary["verdict_criteria"].values())
-    assert summary["seeds_beating_ema_return_and_sharpe"] == 3
+    assert summary["seeds_beating_all_baselines_return_and_sharpe"] == 3
 
 
 def test_verdict_high_return_low_sharpe_is_no_edge():
@@ -148,26 +152,30 @@ def test_verdict_high_return_low_sharpe_is_no_edge():
     assert summary["seeds_beating_ema_sharpe"] == 0
     assert summary["verdict"] == "no edge"
     criteria = summary["verdict_criteria"]
-    assert criteria["median_beats_ema_return"] is True
-    assert criteria["median_beats_ema_sharpe"] is False
-    assert criteria["majority_beats_ema_return_and_sharpe"] is False
+    assert criteria["median_beats_all_baselines_return"] is True
+    assert criteria["median_beats_all_baselines_sharpe"] is False
+    assert criteria[
+        "majority_beats_all_baselines_return_and_sharpe"] is False
 
 
 def test_verdict_majority_and_median_boundaries():
-    # Exactly half beating EMA on both is not a strict majority.
-    rows = [row(20.0, 0.6), row(30.0, 0.7), row(40.0, 0.8),
+    # Exactly half beating all baselines on both is not a strict
+    # majority.
+    rows = [row(40.0, 0.6), row(50.0, 0.7), row(60.0, 0.8),
             row(0.0, 0.0), row(-5.0, -0.1), row(5.0, 0.1)]
     summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
-    assert summary["seeds_beating_ema_return_and_sharpe"] == 3
+    assert summary[
+        "seeds_beating_all_baselines_return_and_sharpe"] == 3
     assert summary["verdict"] == "no edge"
-    # Majority beats EMA on both, but the median Sharpe only ties EMA
-    # (strictly greater required): no edge.
-    rows = [row(50.0, 0.9), row(40.0, 0.8), row(30.0, 0.4),
+    # Majority beats all baselines on both, but the median Sharpe
+    # only ties EMA, the best baseline Sharpe (strictly greater
+    # required): no edge.
+    rows = [row(50.0, 0.9), row(40.0, 0.8), row(35.0, 0.4),
             row(20.0, 0.4), row(-20.0, -0.5)]
     summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
     assert summary["sharpe"]["median"] == pytest.approx(0.4)
-    assert summary["verdict_criteria"]["median_beats_ema_sharpe"] \
-        is False
+    assert summary["verdict_criteria"][
+        "median_beats_all_baselines_sharpe"] is False
     assert summary["verdict"] == "no edge"
     # One lucky seed among five: no edge.
     rows = [row(100.0, 2.0)] + [row(0.0, 0.0)] * 4
@@ -184,7 +192,7 @@ def test_format_report_shows_criteria():
     assert "Verdict: inconclusive" in report
     assert "3 seeds" in report
     assert "[ ] at least 5 seeds" in report
-    assert "[x] median Sharpe beats EMA" in report
+    assert "[x] median Sharpe beats all baselines" in report
 
 
 def test_evaluate_seed_models_with_fake_policies():
@@ -197,6 +205,8 @@ def test_evaluate_seed_models_with_fake_policies():
     assert rows[0]["total_return_pct"] == pytest.approx(0.0)
     assert rows[0]["num_trades"] == 0
     assert rows[1]["num_trades"] == 1
+    assert rows[0]["exposure_pct"] == pytest.approx(0.0)
+    assert rows[1]["exposure_pct"] > 95.0
     assert summary["n_seeds"] == 2
     assert summary["verdict"] == "inconclusive"  # only 2 seeds
     report = evaluate_seeds.format_report(rows, summary)
@@ -215,4 +225,57 @@ def test_help_works_without_torch(capsys):
     with pytest.raises(SystemExit) as excinfo:
         evaluate_seeds.main(["--help"])
     assert excinfo.value.code == 0
-    assert "--holdout" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "--holdout" in out and "--json-out" in out
+
+
+# -- D1: degenerate check + all-baselines verdict -----------------------
+
+def test_verdict_32_pattern_is_degenerate():
+    # Exactly the #32 pattern: every seed beats EMA (-58.35%, -3.19)
+    # on return and Sharpe, three track buy-and-hold (-9.64%), one
+    # flat, 0-5 trades. C3 called this "edge"; D1 must not.
+    ema = {"total_return_pct": -58.35, "sharpe": -3.190}
+    bh = {"total_return_pct": -9.64, "sharpe": -0.047}
+    rows = [row(-9.44, -0.041, trades=2), row(-0.05, 0.205, trades=1),
+            row(-9.35, -0.039, trades=3), row(0.0, 0.0, trades=0),
+            row(-9.13, -0.034, trades=5)]
+    summary = evaluate_seeds.summarise_seeds(rows, ema, bh)
+    assert summary["verdict"] == "degenerate (constant policy)"
+    assert summary["constant_policy_seeds"] == 5
+    # Exposure unknown (pre-D1 rows): trade count alone decides.
+    for r in rows:
+        del r["exposure_pct"]
+    assert evaluate_seeds.summarise_seeds(rows, ema, bh)["verdict"] \
+        == "degenerate (constant policy)"
+
+
+def test_constant_policy_exposure_bounds():
+    assert evaluate_seeds.is_constant_policy(row(0, trades=50,
+                                                 exposure=4.9))
+    assert evaluate_seeds.is_constant_policy(row(0, trades=50,
+                                                 exposure=95.1))
+    assert not evaluate_seeds.is_constant_policy(row(0, trades=50,
+                                                     exposure=5.0))
+    assert not evaluate_seeds.is_constant_policy(row(0, trades=50,
+                                                     exposure=95.0))
+    assert evaluate_seeds.is_constant_policy(row(0, trades=9))
+    assert not evaluate_seeds.is_constant_policy(row(0, trades=10))
+
+
+def test_verdict_must_beat_buy_and_hold_and_cash():
+    # Beats EMA and cash on both, but not buy-and-hold return: the
+    # C3 strawman case. No edge under D1.
+    rows = [row(20.0, 0.6)] * 5
+    summary = evaluate_seeds.summarise_seeds(rows, EMA, BH)
+    assert summary["seeds_beating_ema_return_and_sharpe"] == 5
+    assert summary["verdict"] == "no edge"
+    # Flat seeds only tie cash (0%, Sharpe 0): never edge, and with
+    # real trading counts they are "no edge", not degenerate.
+    rows = [row(0.0, 0.0)] * 5
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "no edge"
+    # A constant-policy majority overrides even a would-be edge.
+    rows = [row(50.0, 1.0, trades=2)] * 3 + [row(50.0, 1.0)] * 2
+    assert evaluate_seeds.summarise_seeds(rows, EMA, BH)["verdict"] \
+        == "degenerate (constant policy)"
