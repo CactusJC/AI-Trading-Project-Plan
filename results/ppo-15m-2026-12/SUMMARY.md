@@ -17,6 +17,19 @@ in git.
   train_ppo.py --interval 15m --seeds <seed> --timesteps 1000000 --n-envs 4 --out-dir /kaggle/working/runs --cache-dir /kaggle/working/data/cache
   ```
 
+- Evaluation: after each seed the notebook loaded that seed's best model
+  (`/kaggle/working/runs/seed_<seed>/best/best_model.zip`, not in git) and
+  evaluated it in-process via `evaluate_ppo.evaluate_model()` on the
+  aligned 2025 test slice, which also produced the EMA 20/50 and
+  buy-and-hold baselines over the same bars. After all 5 seeds the
+  notebook also ran:
+
+  ```bash
+  evaluate_seeds.py --runs-dir /kaggle/working/runs --interval 15m --cache-dir /kaggle/working/data/cache
+  ```
+
+  (no `--holdout` in either step).
+
 ## Results
 
 | Seed | Train time | Return | Sharpe | Max drawdown | Trades |
