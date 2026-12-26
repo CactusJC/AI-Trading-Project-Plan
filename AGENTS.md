@@ -154,7 +154,8 @@ C2. Calibrate the 0.1% missing-bar limit on real data (from A7) — done in #29
   threshold or the gap handling yourself. Report the numbers and stop; the
   owner decides how gaps are handled.
 
-C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4) — done in #31
+C3. Tighten the multi-seed verdict (evaluate_seeds.py, from A4) — done in #31; superseded by D1
+    (compared only against EMA 20/50, see D)
 - Now "edge" = strict majority beats EMA 20/50 on total return + median beats
   it. In a bull period an agent that is simply long more often passes that.
 - New three-state verdict:
@@ -171,10 +172,67 @@ C4. Holdout log must not mix dev and holdout Monte Carlo (from A3) — done in #
   only (same slicing as `holdout_slice_summary`), and if the full-curve MC is
   kept, store it under a key that says dev+holdout.
 
-## Suggested order
-C2 → C1 → C3 → C4 → B7.
+## D. PPO 15m results follow-ups (from #32, Dec 2026)
 
-When a task is done, mark it here (e.g. "C1 — done in #NN") in the same PR.
+Context: the first 5-seed run (#32) got verdict "edge" from the C3 rule, but
+the policies collapsed to constant actions: seeds 0/2/4 bought once and held
+(≈ buy-and-hold, −9.1% to −9.4% vs −9.6%), seed 1 made one trade, seed 3
+stayed in cash. C3 only compared against EMA 20/50, which is a strawman on
+15m: 317 round trips × ~0.30% cost = 0.997^317 ≈ 0.39, so costs alone are
+about −61% (EMA's gross was roughly +8%). Any strategy that barely trades
+beats it. The C3 rule was wrong, not the agents' "skill".
+
+D1. Fix the verdict rule (evaluate_seeds.py) — HIGH
+- "edge" only if a strict majority of seeds AND the median seed beat ALL
+  of: buy-and-hold, cash (flat, 0% return), and EMA 20/50, on BOTH total
+  return and Sharpe. Keep "inconclusive" below 5 seeds.
+- Degenerate-policy check, before the edge check: per seed, record
+  exposure_pct (% of test bars in a long position) and num_trades. A seed
+  with exposure < 5% or > 95%, or fewer than 10 trades, is "constant
+  policy". If a majority of seeds is constant policy, the verdict is
+  "degenerate (constant policy)", never "edge".
+- Add exposure_pct to the per-seed result JSON and the summary table.
+- Accept: tests for each outcome, including exactly the #32 pattern
+  (beats EMA, ≈ buy-and-hold, 0–5 trades) → must be "degenerate".
+
+D2. Correct the #32 write-up — HIGH, together with D1
+- Re-judge the existing results/ppo-15m-2026-12 JSONs with the D1 rule
+  (no retraining; trades 0–5 already make every seed a constant policy).
+- Update SUMMARY.md and the README section: remove the bold **edge**,
+  state the new verdict, and explain why it changed (rule fixed, numbers
+  unchanged), per the README-change rule.
+
+D3. Record evaluation command and checkpoint — done in b6577e7 (best model,
+    evaluate_ppo.evaluate_model, command in SUMMARY.md).
+
+D4. Diagnose the collapse before spending more compute
+- From the Kaggle version output (runs/seed_*/eval/evaluations.npz,
+  checkpoints, tb/), per seed report: validation reward per evaluation,
+  at which evaluation the best model was saved, policy entropy over
+  training, and exposure_pct of every checkpoint on validation and test.
+- Answer explicitly: was the best model constant already at the first
+  evaluations? Was validation a rising market, so "always long" won model
+  selection? Report findings in the PR; change no training code in D4.
+
+D5. One targeted experiment: reward excess return over buy-and-hold
+- Add an env/train option `--reward {absolute,excess}`; default stays
+  `absolute` so earlier runs remain reproducible. `excess` = agent log
+  return minus the market's log return over the same bar (costs still
+  charged to the agent), so "always long" earns ~0 and only timing pays.
+  Save the reward mode in config.json; evaluation metrics stay unchanged
+  (absolute equity, same baselines).
+- Optionally ent_coef 0.02 in the same experiment; change nothing else.
+- Run 1 seed × 200k steps first. Only if exposure_pct on validation is
+  clearly between 5% and 95% and varies over time, run 5 seeds × 1M.
+- If the policy still collapses, report that as the result (no signal after
+  costs on 15m with these features). Then propose 1h/4h as the next step
+  instead of tuning further on the same 2025 test slice.
+- Holdout stays closed until a candidate passes D1 on the test slice.
+
+## Suggested order
+D1+D2 (one PR) → D4 → D5 → B7.
+
+When a task is done, mark it here (e.g. "D1 — done in #NN") in the same PR.
 
 ## Review guidelines
 For every PR, besides normal code review, check:
@@ -186,3 +244,5 @@ For every PR, besides normal code review, check:
 - Can holdout (2026+) data be loaded without an explicit `--holdout`?
 - Do comparisons (parameter selection, seed verdicts) compare candidates over
   the same bars and on risk-adjusted terms, not only total return?
+- Does a verdict or claim of edge also beat the trivial policies (buy-and-hold,
+  cash), and is the policy not constant (exposure, number of trades)?
