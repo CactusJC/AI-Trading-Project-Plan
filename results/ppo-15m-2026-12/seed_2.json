@@ -1,0 +1,27 @@
+{
+  "seed": 2,
+  "commit": "3871017242f436974aa92e361cbc125fb1c9c00b",
+  "timesteps": 1000000,
+  "train_seconds": 1001.7,
+  "interval": "15m",
+  "test_bars": 31542,
+  "agent": {
+    "total_return_pct": -9.350469268317374,
+    "sharpe": -0.03876702436240517,
+    "max_drawdown_pct": 35.7631124476421,
+    "num_trades": 3
+  },
+  "ema_20_50": {
+    "total_return_pct": -58.349780355162075,
+    "sharpe": -3.18957613412387,
+    "max_drawdown_pct": 58.644989504806524,
+    "num_trades": 317
+  },
+  "buy_and_hold": {
+    "total_return_pct": -9.639677936368084,
+    "sharpe": -0.0467823594872522,
+    "max_drawdown_pct": 35.763112447641554,
+    "num_trades": 1
+  },
+  "command": "train_ppo.py --interval 15m --seeds 2 --timesteps 1000000 --n-envs 4 --out-dir /kaggle/working/runs --cache-dir /kaggle/working/data/cache"
+}
