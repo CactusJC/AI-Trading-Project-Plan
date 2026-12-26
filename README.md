@@ -314,6 +314,33 @@ criterion with a tick or a blank so a failed verdict shows why. No
 models trained yet means no numbers here — the script says so plainly
 instead of crashing.
 
+### First multi-seed results (Kaggle, 2026-12-26)
+
+These numbers are new because this was the first real training run —
+previously no models had been trained, so there were no PPO numbers to
+report. Five seeds × 1M timesteps at 15m were trained on Kaggle at code
+commit `3871017242f436974aa92e361cbc125fb1c9c00b`, each seed separately
+(`train_ppo.py --interval 15m --seeds <seed> --timesteps 1000000
+--n-envs 4 --out-dir /kaggle/working/runs --cache-dir
+/kaggle/working/data/cache`), ~1,005 s per seed, and evaluated on the
+same 31,542-bar test slice with identical costs. Per-seed summaries are
+in `results/ppo-15m-2026-12/seed_<seed>.json`; full table and verdict
+in `results/ppo-15m-2026-12/SUMMARY.md`. No holdout data was used.
+
+| | Median of 5 seeds | EMA 20/50 | Buy & hold |
+|---|---:|---:|---:|
+| Return | -9.13% | -58.35% | -9.64% |
+| Sharpe | -0.034 | -3.190 | -0.047 |
+| Max drawdown (seeds) | 0.00–35.76% | 58.64% | 35.76% |
+| Trades (seeds) | 0–5 | 317 | 1 |
+
+Verdict by the C3 rule: **edge** — all 5 seeds beat EMA 20/50 on both
+return and Sharpe, and so does the median seed. Honestly read, that
+edge is mostly *not trading like EMA*: the agents made 0–5 trades,
+three seeds tracked buy-and-hold (same 35.76% drawdown), one stayed
+flat, and none made money by trading. It shows the policy avoided the
+EMA baseline's failure mode on this slice, not a tradeable edge.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
