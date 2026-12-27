@@ -477,13 +477,22 @@ H1. Band-rebalancer backtest — done in this PR (A fails gate, B passes gate bu
 - Output: results/band-rebalancer-2026-12/ (table + command + commit hash).
 - If no variant passes: write that down; no further work on this line.
 
-H2. 2025 test slice — ONLY for a variant that passed H1, once
-- Run the passing variant(s) unchanged on the 2025 test slice; same metrics
-  and benchmarks. No changes afterwards.
+H2. 2025 test slice — done in this PR (variant B, owner decision)
+- Owner decision 2026-12-27: proceed with variant B through H2/H3
+  despite the B-vs-A drop in H1 (B had passed the H1 gate). No
+  parameters changed. B on 2025-02-07..2025-12-31: -7.09%, Sharpe
+  -0.39, max DD -12.98% vs buy-and-hold -9.30% / -0.05 / -32.02%.
+  Drawdown criterion holds, Sharpe criterion missed in this down
+  slice; not a contradiction of H1, so H3 proceeded.
+  (results/band-rebalancer-h2h3-2026-12/)
 
-H3. 2026 holdout — ONLY if H2 does not contradict H1, once
-- Run with `--holdout`, logged in the holdout log. This period contains the
-  Nov–Dec 2026 drop (≈65k → ≈41k), a real stress test. No changes afterwards.
+H3. 2026 holdout — done in this PR (variant B, once, logged)
+- Run with `--holdout`, logged in `runs/holdout_log.jsonl` (copy in
+  results). 2026-01-01..2026-11-30 (last complete month; December
+  not yet in the archive): B -5.53%, Sharpe -0.42, max DD -12.37%,
+  brake on 74.6% of the time, vs buy-and-hold -32.04% / -0.72 /
+  -39.53%. All three H1 gate criteria pass on the holdout. No
+  changes afterwards.
 
 H4/H5. Forward test and live — owner only, outside the repo
 - The repo produces a one-page rules sheet for the passing variant (targets,
