@@ -280,7 +280,7 @@ E1. Supervised signal probe (`signal_probe.py`) — done in #37, gate NO-GO (res
   new information sources (e.g. funding rates, volume structure) and wait
   for the owner to decide. Do not start E2.
 
-E2. PPO redesign — ONLY if E1 passes, use the passing interval/horizon
+E2. PPO redesign — ONLY if E1 passes, use the passing interval/horizon — not started (E1 NO-GO)
 - Decision interval: the agent acts every k bars, k = the passing horizon
   (env option, default 1 keeps old behaviour).
 - Position size instead of all-or-nothing: discrete actions
@@ -294,10 +294,91 @@ E2. PPO redesign — ONLY if E1 passes, use the passing interval/horizon
   Only then 5 seeds × 1M; only a candidate that passes is evaluated on the
   2025 test slice, once.
 
-## Suggested order
-E0 → E1 → (E2 only if E1 passes) → B7.
+## F. Range / mean-reversion bot (owner's idea, Dec 2026)
 
-When a task is done, mark it here (e.g. "E1 — done in #NN") in the same PR.
+Context: E1 found a small but consistent short-horizon IC (0.02–0.03 at
+1–4 bars on 15m/1h, positive in all folds), typical of short-term reversal,
+but the average predicted move stayed below the ~0.30% round-trip cost. A
+range bot only trades extremes ("buy a drop below the range, sell back inside
+or at the top"). Hypothesis: the reversal concentrates in those extremes and
+is large enough there to beat costs. The owner's MT5 EA BTC_Weekend_Mean_Rev
+(weekend-only, RSI + Bollinger Bands, exit at the middle band) is this type of
+strategy. Long-only spot: "sell at the top" means exit to cash.
+
+Known failure modes to measure, not explain away: buying every dip in a crash
+(2022), many small wins with rare large losses (Sharpe looks fine until it
+doesn't), and fills assumed at the band touch.
+
+F1. Event study — no strategy yet — HIGH, do first
+- Data: same as E1: dev data, first 85% only (train+validation). The 2025
+  test slice and the 2026 holdout are not touched. Intervals 15m, 1h, 4h.
+- Event: z = (close − SMA_20) / std_20 of close crosses below −k
+  (first bar of the crossing only), k ∈ {2, 2.5, 3}. Signal at the close of
+  bar t, entry at the open of t+1 (invariant).
+- Outcome: return from open t+1 to close t+h, h ∈ {4, 16, 48, 96} bars,
+  minus 0.30% round-trip cost. Also report the excess over the
+  unconditional forward return over the same h and folds (drift baseline).
+- Overlap: an event within h bars of a previous counted event is merged
+  into it (no double counting in crashes).
+- Per combination and per fold (same 5 folds as E1): number of events,
+  mean net return, hit rate, worst event return.
+- CI: bootstrap over time blocks (e.g. calendar months), not over events,
+  because events cluster in crashes.
+- Report the number of combinations tried (3 intervals × 3 k × 4 h = 36).
+- Descriptive breakdowns (not separate gates): weekend (Sat/Sun UTC) vs
+  weekday events; events while daily close < daily SMA 200 vs above.
+- Gate "reversal edge": a combination with mean net return > 0 AND mean
+  excess > 0, 95% CI of the net return excluding 0, net return positive in
+  ≥ 4 of 5 folds, ≥ 30 events in total and ≥ 5 per fold, AND at least one
+  neighbouring combination (adjacent k or h, same interval) also positive
+  (no isolated lucky cell).
+- Output: results/range-event-study-2026-12/ (table + command + commit hash).
+- If nothing passes: conclusion "no reversal edge after costs at these
+  extremes"; F2/F3 do not start.
+
+F2. Range bot with market orders — ONLY if F1 passes; use the passing interval
+- Rules (long/flat signal built causally as a state machine, fed to
+  run_backtest, so fills stay at the next open with normal costs):
+  entry after an event (z ≤ −k); exit at the first of: target reached
+  (middle band z ≥ 0, or upper band z ≥ +2), time stop after H bars
+  (H = F1's passing h), hard stop when close < entry − m × std_20 at entry.
+- Grid fixed in advance: k ∈ {2, 2.5, 3} × target ∈ {middle, upper} ×
+  m ∈ {1.5, 3} = 12 combinations. Parameters chosen per fold on train
+  (Sharpe, eligible candidates only), like the EMA walk-forward; judged on
+  the walk-forward OOS folds inside dev data.
+- Pre-declared variants, each judged on its own and counted in multiple
+  testing: (a) base; (b) weekend-only entries, Sat/Sun UTC (the owner's EA);
+  (c) no entries while daily close < daily SMA 200 (computed causally).
+- Pre-registered pass criteria, on the chained OOS result AND per fold:
+  net return > 0 (beats cash); Sharpe > buy-and-hold Sharpe; max drawdown <
+  buy-and-hold max drawdown; profitable in ≥ 3 of 5 folds; ≥ 20 trades in
+  total. Always report exposure_pct, worst trade, longest losing streak.
+  Beating buy-and-hold on total return is NOT required (low-exposure
+  strategy), but every criterion above is fixed before running.
+- Only a variant that passes goes to the 2025 test slice, once. Holdout
+  stays closed.
+
+F3. Limit orders — ONLY after a variant passes F2; separate variant
+- Engine option: a limit buy at the band level placed at the close of bar t
+  for bar t+1. It fills only if low(t+1) < limit (price trades THROUGH the
+  limit; touching it is no fill), at the limit price, with no slippage and
+  the configured maker fee. Unfilled orders are cancelled after N bars
+  (fixed in advance). Exits stay market orders at the next open
+  (conservative) unless a second pre-declared variant uses the same
+  through-rule for limit exits.
+- Report fill rate next to the F2 market-order result; the limit variant
+  must pass the same F2 criteria to count.
+- Tests: synthetic bars where low == limit → no fill; low < limit → fill at
+  the limit price.
+
+Parked (owner decides later): E1's proposals for new information sources
+(funding rates / open interest, taker buy/sell imbalance, regime context).
+Taker-buy volume is already in the Binance klines if a cheap probe is wanted.
+
+## Suggested order
+F1 → (F2 only if F1 passes) → (F3 only if F2 passes) → B7.
+
+When a task is done, mark it here (e.g. "F1 — done in #NN") in the same PR.
 
 ## Review guidelines
 For every PR, besides normal code review, check:
@@ -313,3 +394,6 @@ For every PR, besides normal code review, check:
   cash), and is the policy not constant (exposure, number of trades)?
 - Was anything evaluated on the 2025 test slice or the holdout that should have
   been judged on validation only? Do forward-return targets have a purge gap?
+- Event studies: are overlapping/clustered events merged, and is the CI
+  bootstrapped over time blocks rather than individual events?
+- Limit orders: is a fill only counted when price trades through the limit?
