@@ -440,7 +440,7 @@ asset, roughly w(1−w)·σ²/2 per year (≈4–6% at w=0.5 and σ 60–70%) �
 forecast needed, but it lags buy-and-hold in strong trends. The only addition
 tested is one fixed, standard trend brake.
 
-H1. Band-rebalancer backtest — HIGH
+H1. Band-rebalancer backtest — done in this PR (A fails gate, B passes gate but dropped by B-vs-A rule; results/band-rebalancer-2026-12/)
 - Data: dev train+validation only (through 2025-02-06), 1h Binance BTCUSDT
   bars. Daily bars from 2017-08 may be loaded as SMA warm-up only (as in C1);
   they never count in any metric. 2025 test slice and holdout untouched.

@@ -384,6 +384,20 @@ inventory PnL, not grid profit, decides the total. Gate NO-GO;
 nothing further on grids, no forward test
 (`results/grid-bot-2026-12/`). New results, not changed numbers.
 
+Follow-up (H1, Dec 2026): a band-rebalancer backtest
+(`python band_rebalancer.py --json-out results/band-rebalancer-2026-12/results.json`;
+50% BTC target, 2.5pp bands, 1h train+validation, test slice
+untouched) found variant A effectively equal to daily-rebalanced
+50/50 with 10x fewer trades (chained +383.80%, Sharpe 1.11, max DD
+-48.86%) but failing the pre-declared gate narrowly (max DD limit
+-45.98%, Sharpe vs buy-and-hold 1.12). Variant B with a daily
+SMA-200 trend brake passed the gate (Sharpe 1.21, max DD -39.57%,
+worst 114-day window -22.75% vs grid -46.34%) but was dropped by the
+pre-registered B-vs-A rule: it beats A on Sharpe in only 32% of
+365-day windows. No variant kept; H2/H3 do not start
+(`results/band-rebalancer-2026-12/`). New results, not changed
+numbers.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
