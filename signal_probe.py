@@ -106,6 +106,39 @@ def block_bootstrap_ci(pred: np.ndarray, target: np.ndarray, block: int,
     lo, hi = np.percentile(ics, [2.5, 97.5])
     return float(lo), float(hi)
 
+def fold_mean_block_bootstrap_ci(folds: list[tuple[np.ndarray, np.ndarray]],
+                                 block: int, n_boot: int = 1000,
+                                 seed: int = 42) -> tuple[float, float]:
+    """95% CI for the unweighted mean of per-fold Spearman ICs.
+
+    The E1 gate thresholds mean_ic (unweighted fold mean), so the CI
+    must be for that same statistic -- not for a pooled Spearman over
+    concatenated OOS predictions, which weights folds by size and
+    mixes fold-level rank shifts (Codex P2 on PR #37: mean IC 0.0267
+    with a pooled CI upper bound of 0.0193). Each resample block-
+    bootstraps (rank(pred), rank(target)) pairs within every fold,
+    computes that fold's IC, and averages over folds.
+    """
+    ranked = [(pd.Series(pred).rank().to_numpy(),
+               pd.Series(tgt).rank().to_numpy()) for pred, tgt in folds]
+    block = max(int(block), 1)
+    offsets = np.arange(block)
+    rng = np.random.default_rng(seed)
+    means = []
+    for _ in range(n_boot):
+        fold_ics = []
+        for rp, rt in ranked:
+            n = len(rp)
+            starts = rng.integers(0, n, size=int(np.ceil(n / block)))
+            idx = ((starts[:, None] + offsets) % n).ravel()[:n]
+            a, b = rp[idx], rt[idx]
+            fold_ics.append(0.0 if a.std() == 0 or b.std() == 0
+                            else float(np.corrcoef(a, b)[0, 1]))
+        means.append(float(np.mean(fold_ics)))
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
 def fit_predict(model: str, x_train, y_train, x_test) -> np.ndarray:
     """Fixed settings, no tuning outside the train fold."""
     if model == "ridge":
@@ -206,15 +239,14 @@ def probe_interval(df: pd.DataFrame, interval: str) -> list[dict]:
                         and rule["sharpe"] > bh["sharpe"]
                         and rule["sharpe"] > 0),
                 })
-            pred_all = np.concatenate(oos_pred)
-            tgt_all = np.concatenate(oos_target)
             combo = {
                 "interval": interval, "horizon_bars": h, "model": model,
                 "folds": fold_rows,
                 "mean_ic": float(np.mean([f["ic"] for f in fold_rows])),
                 "ic_positive_fold_frac": float(
                     np.mean([f["ic"] > 0 for f in fold_rows])),
-                "ic_ci95": list(block_bootstrap_ci(pred_all, tgt_all, block=h)),
+                "ic_ci95": list(fold_mean_block_bootstrap_ci(
+                    list(zip(oos_pred, oos_target)), block=h)),
                 "rule_beats_both_fold_frac": float(
                     np.mean([f["beats_both"] for f in fold_rows])),
             }

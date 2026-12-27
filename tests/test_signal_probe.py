@@ -6,6 +6,7 @@ import pytest
 from signal_probe import (
     block_bootstrap_ci,
     cost_aware_signal,
+    fold_mean_block_bootstrap_ci,
     forward_returns,
     gate,
     probe_interval,
@@ -86,3 +87,26 @@ def test_probe_planted_signal_has_positive_ic():
     ridge_h1 = next(c for c in results
                     if c["model"] == "ridge" and c["horizon_bars"] == 1)
     assert ridge_h1["mean_ic"] > 0.02
+
+
+def test_fold_mean_ci_matches_mean_ic_statistic():
+    # Regression (Codex P2 on PR #37): folds with different prediction
+    # scales/levels. Within each fold pred ranks target well, so the
+    # fold-mean IC is high; pooled over folds the level shift destroys
+    # the pooled Spearman, so a pooled CI can exclude the mean_ic.
+    rng = np.random.default_rng(3)
+    folds = []
+    for level in (0.0, 10.0, 20.0, 30.0, 40.0):
+        tgt = rng.normal(size=400)
+        pred = level - tgt + rng.normal(scale=0.3, size=400)  # reversed
+        folds.append((pred, tgt))
+    mean_ic = float(np.mean([spearman_ic(p, t) for p, t in folds]))
+    assert mean_ic < -0.8
+    lo, hi = fold_mean_block_bootstrap_ci(folds, block=4, n_boot=200)
+    assert lo <= mean_ic <= hi
+    pooled = block_bootstrap_ci(
+        np.concatenate([p for p, _ in folds]),
+        np.concatenate([t for _, t in folds]), block=4, n_boot=200)
+    # The pooled interval is for a different statistic and need not
+    # contain the fold mean -- exactly the inconsistency being fixed.
+    assert not (pooled[0] <= mean_ic <= pooled[1])
