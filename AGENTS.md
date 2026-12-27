@@ -336,7 +336,7 @@ F1. Event study — no strategy yet — HIGH, do first — done, gate NO-GO (res
 - If nothing passes: conclusion "no reversal edge after costs at these
   extremes"; F2/F3 do not start.
 
-F2. Range bot with market orders — ONLY if F1 passes; use the passing interval
+F2. Range bot with market orders — ONLY if F1 passes; use the passing interval — not started (F1 NO-GO)
 - Rules (long/flat signal built causally as a state machine, fed to
   run_backtest, so fills stay at the next open with normal costs):
   entry after an event (z ≤ −k); exit at the first of: target reached
@@ -358,7 +358,7 @@ F2. Range bot with market orders — ONLY if F1 passes; use the passing interval
 - Only a variant that passes goes to the 2025 test slice, once. Holdout
   stays closed.
 
-F3. Limit orders — ONLY after a variant passes F2; separate variant
+F3. Limit orders — ONLY after a variant passes F2; separate variant — not started (F1 NO-GO)
 - Engine option: a limit buy at the band level placed at the close of bar t
   for bar t+1. It fills only if low(t+1) < limit (price trades THROUGH the
   limit; touching it is no fill), at the limit price, with no slippage and
@@ -375,10 +375,60 @@ Parked (owner decides later): E1's proposals for new information sources
 (funding rates / open interest, taker buy/sell imbalance, regime context).
 Taker-buy volume is already in the Binance klines if a cheap probe is wanted.
 
-## Suggested order
-F1 → (F2 only if F1 passes) → (F3 only if F2 passes) → B7.
+## G. Grid bot (owner's question, Dec 2026)
 
-When a task is done, mark it here (e.g. "F1 — done in #NN") in the same PR.
+Context: exchange grid bots (e.g. OKX Spot/Swing Grid) are the retail form of
+the range idea: limit buy orders on levels below the price, limit sells above,
+inside a fixed range. Marketplace "APR" figures are often GRID APR (profit from
+completed buy+sell pairs only), which excludes the profit/loss on the BTC the
+bot holds; Bybit's own worked example shows a grid APR of 528% next to a total
+APR of 13%. A grid buys every decline and sells every rise, so it only earns
+more than a rebalancing portfolio if the price oscillates more than a random
+walk at the grid's spacing; otherwise grid profit is on average eaten by the
+inventory loss. F1 found no reversal at 2σ extremes, but a grid works at ~1%
+spacing, so test it directly. Fees are lower here: limit orders on OKX spot pay
+the maker fee (~0.08% per side for a regular account).
+
+G1. Grid-bot backtest — HIGH
+- Data: dev data, train+validation part only (through 2025-02-06), 1m bars
+  (needed: a grid fills on intrabar moves). Binance BTCUSDT as a proxy for
+  OKX BTC/USDC; say so in the write-up. 2025 test slice and holdout untouched.
+- Grid: geometric, 100 levels, range = start price × [0.7, 1.4] (similar
+  shape to the owner's OKX example), starting 50% in BTC / 50% in USDC as
+  exchange grids do. Variant (b), pre-declared: when the price has been
+  outside the range for 7 consecutive days, stop (realising the inventory
+  result) and restart a new range around the current price.
+- Fills: a limit order fills only if the 1m bar trades THROUGH the level
+  (low < buy level, high > sell level), at the level price, maker fee 0.08%,
+  no slippage. No buy and its paired sell in the same 1m bar (no same-bar
+  round trips, since the order inside a bar is unknown).
+- Windows: 114-day runs (like the owner's example) started at the first day
+  of every month in the data; report the distribution, not one path.
+- Benchmarks per window, same fees: buy-and-hold, cash, and a 50/50
+  BTC/USDC portfolio rebalanced daily (a grid is a fine-grained rebalancer,
+  so this is the fair bar).
+- Report per window and as median/quartiles: total return, Sharpe, max
+  drawdown, grid profit vs inventory PnL (the decomposition the "APR" hides),
+  "grid APR" next to "total APR", number of completed grid cycles, and % of
+  time outside the range.
+- Pre-declared sensitivity row: maker fee 0.10% per side.
+- Gate "grid edge": the median window beats the 50/50 rebalanced portfolio
+  on BOTH total return and Sharpe, the grid beats it in ≥ 60% of windows, and
+  the worst window is reported next to buy-and-hold's worst window.
+- Output: results/grid-bot-2026-12/ (table + command + commit hash).
+- Tests (synthetic 1m data): a pure oscillation inside the range yields
+  positive grid profit; a straight decline below the range leaves the bot
+  100% in BTC with grid profit ~0 and a loss equal to holding that inventory;
+  a bar touching a level exactly does not fill.
+- If the gate fails: conclusion "grid profit does not beat rebalancing after
+  fees"; nothing further on grids.
+- If it passes: no live money. The owner decides on a forward test (e.g. an
+  exchange demo account) first; the holdout stays closed until then.
+
+## Suggested order
+G1 → B7.
+
+When a task is done, mark it here (e.g. "G1 — done in #NN") in the same PR.
 
 ## Review guidelines
 For every PR, besides normal code review, check:
@@ -397,3 +447,5 @@ For every PR, besides normal code review, check:
 - Event studies: are overlapping/clustered events merged, and is the CI
   bootstrapped over time blocks rather than individual events?
 - Limit orders: is a fill only counted when price trades through the limit?
+- Grid or bot results: is total PnL (including the held inventory) reported,
+  not only grid profit / grid APR?
