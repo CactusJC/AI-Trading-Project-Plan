@@ -9,6 +9,7 @@ from grid_bot import (
     grid_levels,
     run_grid_window,
     summarise,
+    window_bounds,
     window_starts,
 )
 
@@ -129,16 +130,18 @@ def _window(base_ret, base_sharpe, bench_ret, bench_sharpe):
         "total_apr_pct": base_ret * 3, "cycles": 10,
         "outside_range_pct": 5.0,
     }
+    benchmarks = {
+        "buy_hold_return_pct": base_ret - 5, "buy_hold_sharpe": 0.5,
+        "buy_hold_max_drawdown_pct": -30.0,
+        "rebalanced_return_pct": bench_ret,
+        "rebalanced_sharpe": bench_sharpe,
+        "rebalanced_max_drawdown_pct": -15.0,
+    }
     return {
         "base": variant, "restart": dict(variant),
         "fee_sensitivity": dict(variant),
-        "benchmarks": {
-            "buy_hold_return_pct": base_ret - 5, "buy_hold_sharpe": 0.5,
-            "buy_hold_max_drawdown_pct": -30.0,
-            "rebalanced_return_pct": bench_ret,
-            "rebalanced_sharpe": bench_sharpe,
-            "rebalanced_max_drawdown_pct": -15.0,
-        },
+        "benchmarks": benchmarks,
+        "benchmarks_sensitivity": dict(benchmarks),
     }
 
 
@@ -150,3 +153,29 @@ def test_gate_requires_median_and_win_rate():
     gate = summarise(mixed)["gate"]
     assert gate["win_rate_pct"] == 50.0
     assert gate["grid_edge"] is False
+
+
+def test_window_bounds_by_timestamp_not_row_count():
+    # 3 days of 1m bars with a 6-hour gap on day 1: a 2-day window
+    # must end at start+2d, not after 2880 rows (which would reach
+    # 6 hours into day 3).
+    ts = pd.Series(pd.date_range("2021-01-01", periods=3 * 1440,
+                                 freq="1min", tz="UTC"))
+    ts = ts.drop(ts.index[100:460]).reset_index(drop=True)
+    end_idx, daily_ends = window_bounds(ts, 0, window_days=2)
+    assert ts.iloc[end_idx - 1] < pd.Timestamp("2021-01-03", tz="UTC")
+    assert ts.iloc[end_idx] >= pd.Timestamp("2021-01-03", tz="UTC")
+    assert len(daily_ends) == 2
+    assert ts.iloc[daily_ends[0]] < pd.Timestamp("2021-01-02", tz="UTC")
+
+
+def test_sensitivity_win_rate_uses_sensitivity_benchmark():
+    window = _window(10, 1.0, 5, 0.5)
+    # Sensitivity grid beats the 0.08% benchmark (5) but not its own
+    # same-fee benchmark (12): win rate must be 0, not 100.
+    window["benchmarks_sensitivity"] = dict(
+        window["benchmarks"], rebalanced_return_pct=12.0,
+        rebalanced_sharpe=2.0)
+    summary = summarise([window])
+    assert summary["fee_sensitivity"]["win_vs_rebalanced_pct"] == 0.0
+    assert summary["base"]["win_vs_rebalanced_pct"] == 100.0

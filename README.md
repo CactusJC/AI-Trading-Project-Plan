@@ -376,8 +376,8 @@ geometric 100 levels, range ×[0.7, 1.4], 50/50 start, 0.08% maker
 fee, fills only on trade-through, 58 overlapping 114-day windows on
 1m train+validation data, test slice untouched) found real grid
 profit (median +4.80% per window, grid APR 15.4% next to total APR
-34.5%) and a median window beating daily-rebalanced 50/50 on return
-(+10.78% vs +8.65%) and Sharpe (1.46 vs 1.07) — but the grid wins
+34.4%) and a median window beating daily-rebalanced 50/50 on return
+(+10.75% vs +8.59%) and Sharpe (1.44 vs 0.97) — but the grid wins
 only 47% of windows, below the pre-declared 60% gate: in bull
 windows it sells out at the range top and misses the move, and
 inventory PnL, not grid profit, decides the total. Gate NO-GO;

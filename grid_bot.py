@@ -204,22 +204,35 @@ def _sharpe_maxdd(daily_equity: np.ndarray) -> tuple[float, float]:
 def run_grid_window(high: np.ndarray, low: np.ndarray, close: np.ndarray,
                     start_price: float, fee: float = MAKER_FEE,
                     restart: bool = False,
-                    capital: float = CAPITAL) -> dict:
-    """Run one window of 1m bars; daily equity sampling."""
+                    capital: float = CAPITAL,
+                    daily_end_indices: list[int] | None = None,
+                    days: float | None = None) -> dict:
+    """Run one window of 1m bars; daily equity sampling.
+
+    daily_end_indices: bar indices (relative to the window) after
+    which to sample daily equity, chosen by timestamp so missing
+    bars cannot stretch the window. Defaults to every 1440 bars.
+    """
     bot = GridBot(capital, start_price, fee=fee)
     restart_after = RESTART_DAYS * BARS_PER_DAY if restart else None
     daily = [bot.equity(start_price)]
+    sample_at = (set(daily_end_indices) if daily_end_indices is not None
+                 else None)
     highs, lows, closes = high.tolist(), low.tolist(), close.tolist()
     for t in range(len(closes)):
         bot.step_bar(highs[t], lows[t], closes[t],
                      restart_after_bars=restart_after)
-        if (t + 1) % BARS_PER_DAY == 0:
+        if sample_at is not None:
+            if t in sample_at:
+                daily.append(bot.equity(closes[t]))
+        elif (t + 1) % BARS_PER_DAY == 0:
             daily.append(bot.equity(closes[t]))
     final = bot.equity(closes[-1])
-    if len(daily) == 1 or (len(closes) % BARS_PER_DAY != 0):
+    if sample_at is None and (len(daily) == 1
+                              or len(closes) % BARS_PER_DAY != 0):
         daily.append(final)
     sharpe, max_dd = _sharpe_maxdd(np.array(daily))
-    days = len(closes) / BARS_PER_DAY
+    days = days if days is not None else len(closes) / BARS_PER_DAY
     total_pnl = final - capital
     return {
         "final_equity": final,
@@ -297,31 +310,55 @@ def window_starts(timestamps: pd.Series,
     return starts
 
 
+def window_bounds(timestamps: pd.Series, start_idx: int,
+                  window_days: int = WINDOW_DAYS) -> tuple[int, list[int]]:
+    """Exclusive end index and daily-end indices by timestamp.
+
+    Bounding by row count would let missing bars stretch a window
+    past its declared calendar horizon; bounding by timestamp keeps
+    every run inside [start, start + window_days).
+    """
+    ts = pd.DatetimeIndex(timestamps)
+    start = ts[start_idx]
+    end_idx = int(ts.searchsorted(start + pd.Timedelta(days=window_days)))
+    daily_ends = []
+    for d in range(1, window_days + 1):
+        idx = int(ts.searchsorted(start + pd.Timedelta(days=d))) - 1
+        daily_ends.append(idx - start_idx)
+    return end_idx, daily_ends
+
+
 def run_study(df: pd.DataFrame) -> dict:
     """All windows x {base, restart, fee sensitivity} + benchmarks."""
     starts = window_starts(df["timestamp"])
-    bars = WINDOW_DAYS * BARS_PER_DAY
     high = df["high"].to_numpy()
     low = df["low"].to_numpy()
     close = df["close"].to_numpy()
     open_ = df["open"].to_numpy()
     windows = []
     for s in starts:
-        sl = slice(s, s + bars)
+        end_idx, daily_ends = window_bounds(df["timestamp"], s)
+        sl = slice(s, end_idx)
         start_price = float(open_[s])
-        daily_close = close[s + BARS_PER_DAY - 1:s + bars:BARS_PER_DAY]
+        daily_close = close[s + np.array(daily_ends)]
+        grid_kw = {"daily_end_indices": daily_ends,
+                   "days": float(WINDOW_DAYS)}
         row = {
             "start": str(df["timestamp"].iloc[s].date()),
-            "end": str(df["timestamp"].iloc[s + bars - 1].date()),
+            "end": str(df["timestamp"].iloc[end_idx - 1].date()),
             "start_price": start_price,
-            "end_price": float(close[s + bars - 1]),
-            "base": run_grid_window(high[sl], low[sl], close[sl], start_price),
+            "end_price": float(close[end_idx - 1]),
+            "base": run_grid_window(high[sl], low[sl], close[sl],
+                                    start_price, **grid_kw),
             "restart": run_grid_window(high[sl], low[sl], close[sl],
-                                       start_price, restart=True),
+                                       start_price, restart=True, **grid_kw),
             "fee_sensitivity": run_grid_window(
                 high[sl], low[sl], close[sl], start_price,
-                fee=SENSITIVITY_FEE),
+                fee=SENSITIVITY_FEE, **grid_kw),
             "benchmarks": benchmark_window(daily_close, start_price),
+            # Sensitivity row is compared at its own fee, not 0.08%.
+            "benchmarks_sensitivity": benchmark_window(
+                daily_close, start_price, fee=SENSITIVITY_FEE),
         }
         windows.append(row)
         print(f"{row['start']} base {row['base']['total_return_pct']:+.2f}% "
@@ -353,12 +390,14 @@ def summarise(windows: list[dict]) -> dict:
                         "grid_apr_pct", "total_apr_pct", "cycles",
                         "outside_range_pct")
         }
+        bench_key = ("benchmarks_sensitivity"
+                     if variant == "fee_sensitivity" else "benchmarks")
         summary[variant]["win_vs_rebalanced_pct"] = float(np.mean([
             w[variant]["total_return_pct"]
-            > w["benchmarks"]["rebalanced_return_pct"] for w in windows
+            > w[bench_key]["rebalanced_return_pct"] for w in windows
         ]) * 100)
         summary[variant]["sharpe_win_vs_rebalanced_pct"] = float(np.mean([
-            w[variant]["sharpe"] > w["benchmarks"]["rebalanced_sharpe"]
+            w[variant]["sharpe"] > w[bench_key]["rebalanced_sharpe"]
             for w in windows]) * 100)
     summary["benchmarks"] = {
         key: _median_quartiles([w["benchmarks"][key] for w in windows])
