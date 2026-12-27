@@ -78,3 +78,20 @@ def test_diagnose_seed_reads_npz_and_config(tmp_path):
 
 def test_warmup_constant_sane():
     assert WARMUP_BARS > 0
+
+
+def test_diagnose_excludes_stale_checkpoints(tmp_path):
+    import os
+    import time
+
+    from diagnose_collapse import current_run_checkpoints
+    seed = tmp_path / "seed_0"
+    (seed / "checkpoints").mkdir(parents=True)
+    old = seed / "checkpoints" / "ppo_1000000_steps.zip"
+    new = seed / "checkpoints" / "ppo_25000_steps.zip"
+    old.write_bytes(b"x")
+    past = time.time() - 86400
+    os.utime(old, (past, past))
+    (seed / "config.json").write_text("{}")
+    new.write_bytes(b"x")
+    assert current_run_checkpoints(seed) == [new]

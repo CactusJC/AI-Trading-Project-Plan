@@ -71,6 +71,26 @@ def read_entropy(tb_dir: Path) -> list[dict]:
     return sorted(series, key=lambda d: d["step"])
 
 
+def current_run_checkpoints(seed_dir: Path) -> list[Path]:
+    """Checkpoints from the current run only (Codex P2 on #35).
+
+    train_ppo.py rewrites config.json at the start of every run but
+    leaves older checkpoint files in a reused seed directory, so a
+    plain glob mixes runs. Keep only checkpoints at least as new as
+    config.json (small tolerance for filesystem timestamps); without
+    a config, fall back to all checkpoints.
+    """
+    ckpt_dir = seed_dir / "checkpoints"
+    if not ckpt_dir.is_dir():
+        return []
+    models = sorted(ckpt_dir.glob("*.zip"))
+    config = seed_dir / "config.json"
+    if config.is_file():
+        start = config.stat().st_mtime - 60
+        models = [p for p in models if p.stat().st_mtime >= start]
+    return models
+
+
 def checkpoint_exposures(seed_dir: Path, args) -> list[dict]:
     """Exposure/trades per checkpoint on validation and test slices."""
     from stable_baselines3 import PPO
@@ -82,7 +102,7 @@ def checkpoint_exposures(seed_dir: Path, args) -> list[dict]:
                    args.cache_dir)
     _train, val_df, test_df = split_time_series(df)
     out = []
-    models = sorted((seed_dir / "checkpoints").glob("*.zip"))
+    models = current_run_checkpoints(seed_dir)
     best = seed_dir / "best" / "best_model.zip"
     if best.is_file():
         models.append(best)
@@ -113,9 +133,8 @@ def diagnose_seed(seed_dir: Path, args) -> dict:
     else:
         result["validation"] = None
     result["entropy"] = read_entropy(seed_dir / "tb")
-    ckpt_dir = seed_dir / "checkpoints"
-    result["checkpoints"] = (sorted(p.name for p in ckpt_dir.glob("*.zip"))
-                             if ckpt_dir.is_dir() else [])
+    result["checkpoints"] = [p.name for p in
+                             current_run_checkpoints(seed_dir)]
     if getattr(args, "with_exposure", False):
         result["checkpoint_exposure"] = checkpoint_exposures(seed_dir, args)
     else:

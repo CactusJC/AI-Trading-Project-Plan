@@ -347,6 +347,18 @@ seeds tracked buy-and-hold (same 35.76% drawdown), one stayed flat,
 and none beat cash or buy-and-hold on both return and Sharpe. No
 tradeable edge was shown.
 
+Follow-up (D5/E1, Dec 2026): an excess-over-buy-and-hold reward
+experiment (1 seed × 200k) also collapsed to a constant policy —
+gate failed, not scaled up (`results/ppo-15m-d5-2026-12/`). A
+supervised signal probe on train+validation only (18 combinations,
+purged walk-forward, test slice untouched) then found a small
+short-horizon IC (~0.02–0.03) that does not survive the 0.30%
+round-trip cost: no combination passed the pre-registered gate
+(`results/signal-probe-2026-12/`). Conclusion: no exploitable
+signal in these features after costs; RL on this feature set stops
+pending new information sources. These are new results, not
+changed numbers.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is

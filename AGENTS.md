@@ -244,13 +244,13 @@ follows the trend of the current 2016-bar training windows and flips
 between all-in and all-out. So first establish whether these features
 predict returns at all, cheaply and without RL.
 
-E0. Record D4/D5 — do first, small
+E0. Record D4/D5 — done (results/ppo-15m-d5-2026-12/)
 - Commit the D5 run summary and the D4 findings (validation curve, best
   checkpoint, entropy, exposure per checkpoint) to results/ppo-15m-d5-2026-12/
   with command and commit hash. Mark D4/D5 done. No README claims beyond
   "D5 gate failed, not scaled up", with that explanation.
 
-E1. Supervised signal probe (`signal_probe.py`) — HIGH
+E1. Supervised signal probe (`signal_probe.py`) — done, gate NO-GO (results/signal-probe-2026-12/)
 - Data: dev data only, and only the train+validation part (first 85%). The
   2025 test slice and the 2026 holdout are NOT touched by E1.
 - Features: rl.features v2 (the PPO observation features, without the

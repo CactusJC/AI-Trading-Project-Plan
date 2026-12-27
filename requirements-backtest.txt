@@ -4,3 +4,6 @@ numpy>=1.26
 pandas>=2.0
 matplotlib>=3.8
 pytest>=8.0
+
+# CI runs the E1 probe tests, which need sklearn.
+-r requirements-research.txt

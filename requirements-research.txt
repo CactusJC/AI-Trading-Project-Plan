@@ -1,0 +1,2 @@
+# E1 signal probe (brief E): supervised models, no torch.
+scikit-learn>=1.4
