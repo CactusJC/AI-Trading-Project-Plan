@@ -5,7 +5,7 @@ features) predict forward returns at all? Dev data only, first 85%
 (train+validation, through 2025-02-06); the 2025 test slice and the
 2026 holdout were not touched.
 
-- Command: `python signal_probe.py --cache-dir <cache> --json-out results/signal-probe-2026-12/results.json`
+- Command: `python signal_probe.py --json-out results/signal-probe-2026-12/results.json`
 - Base commit: `91369f7` (PR #36 merge); probe code in PR #37.
 - CI correction (Codex P2 on PR #37, rerun 2026-12-27): the first
   version bootstrapped a pooled Spearman over concatenated OOS

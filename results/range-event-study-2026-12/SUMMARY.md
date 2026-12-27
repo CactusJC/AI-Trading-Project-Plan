@@ -4,7 +4,7 @@ Does the E1 short-horizon reversal concentrate in extremes enough to
 beat costs? Dev data only, first 85% (train+validation, through
 2025-02-06); the 2025 test slice and 2026 holdout were not touched.
 
-- Command: `python range_event_study.py --cache-dir <cache> --json-out results/range-event-study-2026-12/results.json`
+- Command: `python range_event_study.py --json-out results/range-event-study-2026-12/results.json`
 - Base commit: `798454f` (PR #39 merge); study code in this PR.
 - Event: z=(close-SMA_20)/std_20 crosses below -k, k in {2, 2.5, 3},
   first bar only, entry open t+1, outcome log return to close t+h
