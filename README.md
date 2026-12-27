@@ -357,7 +357,10 @@ round-trip cost: no combination passed the pre-registered gate
 (`results/signal-probe-2026-12/`). Conclusion: no exploitable
 signal in these features after costs; RL on this feature set stops
 pending new information sources. These are new results, not
-changed numbers.
+changed numbers. (CI correction after Codex review of PR #37: the
+probe's IC intervals now bootstrap the fold-mean IC the gate
+thresholds instead of a pooled Spearman; intervals moved, mean
+ICs and the NO-GO verdict did not.)
 
 ### Trainen met Docker (Unraid)
 
