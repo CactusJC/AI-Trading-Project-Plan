@@ -4,9 +4,11 @@ import pandas as pd
 
 from band_rebalancer import (
     BRAKE_TARGET,
+    EVAL_VARIANTS,
     TARGET,
     brake_targets,
     gate,
+    run_evaluation,
     run_portfolio,
 )
 
@@ -95,3 +97,20 @@ def test_gate_logic():
     assert g["A_band_2.5pp"]["passes"]
     assert g["B_brake"]["passes"]
     assert g["B_vs_A"]["kept"]
+
+
+def test_evaluation_is_variant_b_plus_benchmarks_only():
+    # H2/H3: B unchanged + benchmarks, no A / sensitivity rows.
+    n = 24 * 200
+    ts = pd.date_range("2025-02-07", periods=n, freq="1h", tz="UTC")
+    price = 100.0 * (1.0 + 0.1 * np.sin(np.arange(n) / 50.0))
+    df = pd.DataFrame({"timestamp": ts, "open": price, "close": price})
+    days = pd.date_range("2024-01-01", periods=450, freq="1D", tz="UTC")
+    daily = pd.DataFrame({"timestamp": days, "close": np.full(450, 100.0)})
+    out = run_evaluation(df, daily)
+    assert tuple(out["chained"]) == EVAL_VARIANTS
+    assert out["bars"] == n
+    assert out["windows_114"]  # 200d slice fits 114d windows
+    assert tuple(k for k in out["windows_114"][0] if k != "start") \
+        == EVAL_VARIANTS
+    assert out["chained"]["cash"]["total_return_pct"] == 0.0

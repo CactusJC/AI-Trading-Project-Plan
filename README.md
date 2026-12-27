@@ -394,8 +394,22 @@ untouched) found variant A effectively equal to daily-rebalanced
 SMA-200 trend brake passed the gate (Sharpe 1.21, max DD -39.57%,
 worst 114-day window -22.75% vs grid -46.34%) but was dropped by the
 pre-registered B-vs-A rule: it beats A on Sharpe in only 32% of
-365-day windows. No variant kept; H2/H3 do not start
+365-day windows. No variant kept under the pre-registered rules
 (`results/band-rebalancer-2026-12/`). New results, not changed
+numbers.
+
+Follow-up (H2/H3, Dec 2026): the owner then decided to run variant
+B unchanged through the 2025 test slice and the 2026 holdout
+(`python band_rebalancer.py --test-slice` / `--holdout`, each once,
+holdout logged). Test slice 2025-02-07..2025-12-31: B -7.09%,
+Sharpe -0.39, max DD -12.98% vs buy-and-hold -9.30% / -0.05 /
+-32.02% — drawdown criterion holds, Sharpe criterion missed.
+Holdout 2026-01-01..2026-11-30: B -5.53%, Sharpe -0.42, max DD
+-12.37%, brake on 74.6% of the time, vs buy-and-hold -32.04% /
+-0.72 / -39.53% — all three H1 gate criteria pass. Risk reduction,
+not alpha: B lags badly in rallies. Forward test / live money are
+the owner's decision, outside the repo
+(`results/band-rebalancer-h2h3-2026-12/`). New results, not changed
 numbers.
 
 ### Trainen met Docker (Unraid)

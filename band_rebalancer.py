@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from trading_ai_project.backtesting.data import append_holdout_log, last_complete_month_end
 from trading_ai_project.rl.common import load_data
 
 CAPITAL = 10_000.0
@@ -50,6 +51,13 @@ BAND = 0.025
 SENSITIVITY_BAND = 0.05
 SMA_DAYS = 200
 DEV_TRAIN_VAL_END = "2025-02-06"
+TEST_SLICE_START = "2025-02-07"  # day after train+validation ends
+TEST_SLICE_END = "2025-12-31"
+HOLDOUT_START = "2026-01-01"
+# H2/H3 (owner decision 2026-12-27): variant B only, unchanged,
+# plus the H1 benchmarks. No A, no sensitivity rows.
+EVAL_VARIANTS = ("B_brake", "buy_hold", "cash", "daily_50_50",
+                 "never_50_50")
 GRID_WORST_114_PCT = -46.34
 
 
@@ -195,13 +203,16 @@ def variants(targets_b: np.ndarray, n: int) -> dict[str, dict]:
 
 
 def run_slice(df: pd.DataFrame, targets_b: np.ndarray,
-              start: int, end: int, days: float) -> dict:
+              start: int, end: int, days: float,
+              names: tuple[str, ...] | None = None) -> dict:
     sub = df.iloc[start:end]
     is_day_end = (sub["timestamp"].dt.hour == 23).to_numpy()
     # A window starting mid-day still samples its last bar as a day end
     # only via the final-equity append in run_portfolio.
     out = {}
-    for name, kw in variants(targets_b[start:end], end - start).items():
+    all_variants = variants(targets_b[start:end], end - start)
+    for name in names or tuple(all_variants):
+        kw = all_variants[name]
         run = run_portfolio(sub["open"].to_numpy(), sub["close"].to_numpy(),
                             is_day_end=is_day_end, **kw)
         out[name] = metrics(run, days)
@@ -224,13 +235,15 @@ def window_starts(timestamps: pd.Series, window_days: int) -> list[int]:
 
 
 def run_windows(df: pd.DataFrame, targets_b: np.ndarray,
-                window_days: int) -> list[dict]:
+                window_days: int,
+                names: tuple[str, ...] | None = None) -> list[dict]:
     ts = pd.DatetimeIndex(df["timestamp"])
     rows = []
     for s in window_starts(df["timestamp"], window_days):
         end = int(ts.searchsorted(ts[s] + pd.Timedelta(days=window_days)))
         row = {"start": str(ts[s].date()),
-               **run_slice(df, targets_b, s, end, float(window_days))}
+               **run_slice(df, targets_b, s, end, float(window_days),
+                           names=names)}
         rows.append(row)
     return rows
 
@@ -313,6 +326,31 @@ def run_study(df: pd.DataFrame, daily: pd.DataFrame) -> dict:
     }
 
 
+def run_evaluation(df: pd.DataFrame, daily: pd.DataFrame) -> dict:
+    """H2/H3: variant B unchanged + benchmarks on one slice, once.
+
+    Chained run over the whole slice plus monthly-start 114-day
+    windows inside it (365-day windows do not fit a <1y slice).
+    Daily bars are SMA warm-up / brake input only, causal via
+    brake_targets; they never count in any metric.
+    """
+    targets_b = brake_targets(df["timestamp"], daily)
+    days = (df["timestamp"].iloc[-1] - df["timestamp"].iloc[0]).days + 1
+    chained = run_slice(df, targets_b, 0, len(df), float(days),
+                        names=EVAL_VARIANTS)
+    windows_114 = run_windows(df, targets_b, 114, names=EVAL_VARIANTS)
+    return {
+        "slice_start": str(df["timestamp"].iloc[0]),
+        "slice_end": str(df["timestamp"].iloc[-1]),
+        "bars": int(len(df)),
+        "chained_days": int(days),
+        "chained": chained,
+        "windows_114": windows_114,
+        "windows_114_summary": (summarise_windows(windows_114)
+                                if windows_114 else {}),
+    }
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--symbol", default="BTCUSDT")
@@ -321,7 +359,53 @@ def main(argv=None) -> None:
                     help="train+validation end; later dates are refused")
     ap.add_argument("--cache-dir", default="data/cache")
     ap.add_argument("--json-out", default=None)
+    ap.add_argument("--test-slice", action="store_true",
+                    help="H2: variant B once on the 2025 test slice "
+                         f"({TEST_SLICE_START}..{TEST_SLICE_END})")
+    ap.add_argument("--holdout", action="store_true",
+                    help="H3: variant B once on the 2026 holdout "
+                         "(logged in runs/holdout_log.jsonl)")
     args = ap.parse_args(argv)
+    if args.test_slice and args.holdout:
+        raise SystemExit("--test-slice and --holdout are separate "
+                         "one-time runs; pick one")
+    if args.test_slice or args.holdout:
+        if args.holdout:
+            start, end = HOLDOUT_START, str(last_complete_month_end())
+        else:
+            start, end = TEST_SLICE_START, TEST_SLICE_END
+        df = load_data(args.symbol, "1h", start, end=end,
+                       cache_dir=args.cache_dir, holdout=args.holdout)
+        daily = load_data(args.symbol, "1d", "2017-08-01", end=end,
+                          cache_dir=args.cache_dir,
+                          holdout=args.holdout)
+        label = "H3 holdout" if args.holdout else "H2 test slice"
+        print(f"{label}: {len(df)} bars "
+              f"({df['timestamp'].iloc[0]} .. {df['timestamp'].iloc[-1]}); "
+              f"daily SMA input {len(daily)} bars")
+        result = {"mode": "holdout" if args.holdout else "test_slice",
+                  **run_evaluation(df, daily)}
+        for name, v in result["chained"].items():
+            print(f"{name:<18} return {v['total_return_pct']:+8.2f}% "
+                  f"CAGR {v['cagr_pct']:+6.2f}% Sharpe {v['sharpe']:.2f} "
+                  f"maxDD {v['max_drawdown_pct']:.2f}% trades {v['trades']} "
+                  f"fees {v['fees_paid']:.0f} "
+                  f"avgW {v['avg_btc_weight_pct']:.1f}% "
+                  f"brake {v['pct_time_brake_target']:.1f}%")
+        print(f"114d windows: {len(result['windows_114'])}")
+        if args.holdout:
+            append_holdout_log({
+                "script": "band_rebalancer.py --holdout",
+                "variant": "B_brake",
+                "slice": [result["slice_start"], result["slice_end"]],
+                "metrics": result["chained"],
+            })
+            print("logged in runs/holdout_log.jsonl")
+        if args.json_out:
+            Path(args.json_out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.json_out).write_text(json.dumps(result, indent=2))
+            print(f"wrote {args.json_out}")
+        return
     if args.end > DEV_TRAIN_VAL_END:
         raise SystemExit(
             f"--end {args.end} is past train+validation "
