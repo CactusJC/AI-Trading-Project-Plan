@@ -425,10 +425,79 @@ G1. Grid-bot backtest — done in #43, gate NO-GO (results/grid-bot-2026-12/)
 - If it passes: no live money. The owner decides on a forward test (e.g. an
   exchange demo account) first; the holdout stays closed until then.
 
-## Suggested order
-G1 → B7.
+## H. Band rebalancer: a grid without a range (Dec 2026)
 
-When a task is done, mark it here (e.g. "G1 — done in #NN") in the same PR.
+Context: the owner wants a self-adjusting grid, possibly with a stop-loss on
+hard drops. Our own data argues against a stop on a grid: a grid buys dips and
+a stop sells them; G1's restart variant (realise after 7 days outside the
+range) did worse than the plain grid (40% vs 47% windows won; 2020-02 window
+−22.6% vs +4.0%). A grid's real problems are its range (sells out in rallies,
+100% long below the range). A constant-weight portfolio rebalanced on bands
+is the same mechanism without a range: every rebalance is a "grid line hit",
+it works at any price, and exposure never exceeds the target weight. Its
+excess growth over holding the same weight comes from rebalancing a volatile
+asset, roughly w(1−w)·σ²/2 per year (≈4–6% at w=0.5 and σ 60–70%) — no
+forecast needed, but it lags buy-and-hold in strong trends. The only addition
+tested is one fixed, standard trend brake.
+
+H1. Band-rebalancer backtest — HIGH
+- Data: dev train+validation only (through 2025-02-06), 1h Binance BTCUSDT
+  bars. Daily bars from 2017-08 may be loaded as SMA warm-up only (as in C1);
+  they never count in any metric. 2025 test slice and holdout untouched.
+- Execution: weights checked at each 1h close, trades at the next open, spot,
+  maker fee 0.08%, no slippage (rebalancing via resting limit orders).
+- Variant A: target 50% BTC / 50% stablecoin; rebalance back to target when
+  the BTC weight deviates more than 2.5 percentage points.
+- Variant B: as A, but target 20% BTC while the daily close is below the
+  daily SMA 200 (computed at the daily close, effective from the next bar),
+  50% otherwise; a target switch rebalances at the next open.
+- No other variants, no optimisation of the band, the 20%/50% levels or the
+  SMA length.
+- Sensitivity rows (reported, never used to pick): band 5 percentage points;
+  costs 0.10% taker + 0.05% slippage.
+- Benchmarks, same costs: buy-and-hold; cash; 50/50 rebalanced daily (as in
+  G1); 50/50 bought once and never rebalanced (isolates the rebalancing
+  effect); the G1 base grid (reuse results/grid-bot-2026-12 per window).
+- Evaluation: (1) one chained run 2020-01-01..2025-02-06; (2) the same 58
+  monthly-start 114-day windows as G1, for a direct comparison; (3) 365-day
+  windows with monthly starts (overlapping; say so).
+- Report: total return, CAGR (chained run), Sharpe (daily), max drawdown,
+  worst window, longest time under water, number of trades, turnover, fees
+  paid, average BTC weight, and for B the % of time at 20%.
+- Gate (pre-registered), per variant:
+  - chained-run max drawdown ≤ 60% of buy-and-hold's max drawdown;
+  - chained-run Sharpe ≥ buy-and-hold's Sharpe;
+  - worst 114-day window better than the G1 grid's worst (−46.34%).
+  Variant B is only kept if it ALSO beats A on Sharpe and max drawdown in the
+  chained run and in a majority of the 365-day windows; otherwise B is dropped.
+- Tests (synthetic): a pure oscillation ends A above the never-rebalanced
+  50/50; a straight rise ends A below buy-and-hold; the BTC weight never
+  exceeds target + band at a trade decision; B switches target one bar after
+  the daily close crosses the SMA (no lookahead).
+- Output: results/band-rebalancer-2026-12/ (table + command + commit hash).
+- If no variant passes: write that down; no further work on this line.
+
+H2. 2025 test slice — ONLY for a variant that passed H1, once
+- Run the passing variant(s) unchanged on the 2025 test slice; same metrics
+  and benchmarks. No changes afterwards.
+
+H3. 2026 holdout — ONLY if H2 does not contradict H1, once
+- Run with `--holdout`, logged in the holdout log. This period contains the
+  Nov–Dec 2026 drop (≈65k → ≈41k), a real stress test. No changes afterwards.
+
+H4/H5. Forward test and live — owner only, outside the repo
+- The repo produces a one-page rules sheet for the passing variant (targets,
+  band, brake, costs, expected drawdown range from H1–H3). No live trading or
+  order code in the repo (invariant).
+- The owner runs it 2–3 months on a demo account or with a small amount on
+  spot, compares real fills and fees with the backtest, and only then decides
+  on real money, with a strategy-level stop fixed in advance (e.g. stop and
+  review when the live drawdown reaches 1.5× the worst backtest drawdown).
+
+## Suggested order
+H1 → (H2 only if H1 passes) → (H3 only if H2 holds) → B7. H4/H5 are the owner's.
+
+When a task is done, mark it here (e.g. "H1 — done in #NN") in the same PR.
 
 ## Review guidelines
 For every PR, besides normal code review, check:
