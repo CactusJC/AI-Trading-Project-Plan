@@ -370,6 +370,20 @@ long-horizon cells have CIs including 0 or negative excess over drift
 (`results/range-event-study-2026-12/`). F2/F3 do not start. New
 results, not changed numbers.
 
+Follow-up (G1, Dec 2026): an exchange-style grid-bot backtest
+(`python grid_bot.py --json-out results/grid-bot-2026-12/results.json`;
+geometric 100 levels, range ×[0.7, 1.4], 50/50 start, 0.08% maker
+fee, fills only on trade-through, 58 overlapping 114-day windows on
+1m train+validation data, test slice untouched) found real grid
+profit (median +4.80% per window, grid APR 15.4% next to total APR
+34.4%) and a median window beating daily-rebalanced 50/50 on return
+(+10.75% vs +8.59%) and Sharpe (1.44 vs 0.97) — but the grid wins
+only 47% of windows, below the pre-declared 60% gate: in bull
+windows it sells out at the range top and misses the move, and
+inventory PnL, not grid profit, decides the total. Gate NO-GO;
+nothing further on grids, no forward test
+(`results/grid-bot-2026-12/`). New results, not changed numbers.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
