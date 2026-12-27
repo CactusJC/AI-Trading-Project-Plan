@@ -27,6 +27,9 @@ Legacy code (old gym_env, TA-Lib, LN Markets client) is kept but unused.
 - No live trading, no API keys, no order code anywhere.
 - Tests run offline (synthetic data, no network, no torch for env tests).
 - README results are only changed after a real rerun; put the exact command next to the numbers.
+- Diagnostics and experiments are judged on the validation slice only. The 2025
+  test slice is used once per candidate that already passed its gates on
+  validation; the 2026 holdout stays closed until a candidate passes the test.
 - One PR per task, branched from `feature-ai-trading-bot`, with tests; never push to the default branch.
 - A PR that changes result numbers in the README must explain in its description
   WHY they changed: which folds, parameters or trades moved, old vs new, and
@@ -205,7 +208,7 @@ D2. Correct the #32 write-up — HIGH, together with D1 — done in #34
 D3. Record evaluation command and checkpoint — done in b6577e7 (best model,
     evaluate_ppo.evaluate_model, command in SUMMARY.md).
 
-D4. Diagnose the collapse before spending more compute — instrumented in this PR (diagnose_collapse.py); findings from the Kaggle run to be reported with D5 results
+D4. Diagnose the collapse before spending more compute — done in #35 (diagnose_collapse.py); findings: see E0 and section E
 - From the Kaggle version output (runs/seed_*/eval/evaluations.npz,
   checkpoints, tb/), per seed report: validation reward per evaluation,
   at which evaluation the best model was saved, policy entropy over
@@ -214,7 +217,7 @@ D4. Diagnose the collapse before spending more compute — instrumented in this 
   evaluations? Was validation a rising market, so "always long" won model
   selection? Report findings in the PR; change no training code in D4.
 
-D5. One targeted experiment: reward excess return over buy-and-hold — implemented in this PR; 1 seed x 200k Kaggle run pending
+D5. One targeted experiment: reward excess return over buy-and-hold — done in #35; gate FAILED (Kaggle 2026-12-27), not scaled up, see section E
 - Add an env/train option `--reward {absolute,excess}`; default stays
   `absolute` so earlier runs remain reproducible. `excess` = agent log
   return minus the market's log return over the same bar (costs still
@@ -229,10 +232,72 @@ D5. One targeted experiment: reward excess return over buy-and-hold — implemen
   instead of tuning further on the same 2025 test slice.
 - Holdout stays closed until a candidate passes D1 on the test slice.
 
-## Suggested order
-D1+D2 (one PR) → D4 → D5 → B7.
+## E. Is there any signal? (after D4/D5, Dec 2026)
 
-When a task is done, mark it here (e.g. "D1 — done in #NN") in the same PR.
+Context: D5 (excess-over-buy-and-hold reward, ent_coef 0.02, 1 seed × 200k)
+failed its gate. Best model was the 25k checkpoint (exposure 95.7%, 1 trade,
+−9.57% ≈ buy-and-hold). D4 showed: validation best right at 25k and worse
+after; entropy kept falling; exposure per checkpoint flipped between
+constants (98.9% → 0% → 95.5% → 0%). With excess reward the agent must
+predict the sign of the next 15m return; if that is mostly noise, PPO
+follows the trend of the current 2016-bar training windows and flips
+between all-in and all-out. So first establish whether these features
+predict returns at all, cheaply and without RL.
+
+E0. Record D4/D5 — do first, small
+- Commit the D5 run summary and the D4 findings (validation curve, best
+  checkpoint, entropy, exposure per checkpoint) to results/ppo-15m-d5-2026-12/
+  with command and commit hash. Mark D4/D5 done. No README claims beyond
+  "D5 gate failed, not scaled up", with that explanation.
+
+E1. Supervised signal probe (`signal_probe.py`) — HIGH
+- Data: dev data only, and only the train+validation part (first 85%). The
+  2025 test slice and the 2026 holdout are NOT touched by E1.
+- Features: rl.features v2 (the PPO observation features, without the
+  agent-state ones such as position and unrealised PnL).
+- Targets: forward log return over h bars. 15m: h ∈ {1, 4, 16, 96};
+  1h: h ∈ {1, 4, 24}; 4h: h ∈ {1, 6}.
+- Validation: walk-forward folds with a purge/embargo gap of h bars between
+  train and test (overlapping targets otherwise leak).
+- Models with fixed settings (no tuning outside the train fold): ridge or
+  logistic regression, and sklearn HistGradientBoosting.
+- Per (interval, horizon, model) and per fold report: Spearman IC, hit rate,
+  and a cost-aware long/cash rule (long only when the predicted h-bar return
+  exceeds the round-trip cost of ~0.30%, hold at least h bars) backtested
+  with run_backtest against buy-and-hold and cash: return, Sharpe,
+  exposure_pct, trades. IC confidence interval via block bootstrap with
+  blocks of at least h bars.
+- Report the number of combinations tried (multiple testing); a single
+  marginal pass among ~20 combinations is not a finding.
+- Gate "signal": a combination with mean IC > 0.02, IC > 0 in at least 75%
+  of folds, a 95% CI excluding 0, AND the cost-aware rule beating BOTH
+  buy-and-hold and cash on return and Sharpe in a majority of folds.
+- Dependencies: add scikit-learn to a separate requirements-research.txt; unit
+  tests (synthetic data with a planted signal and with pure noise) must pass in CI.
+- Output: results/signal-probe-2026-12/ (table + command + commit hash).
+- If nothing passes: conclusion "no exploitable signal in these features
+  after costs". Stop RL work on this feature set; write a short proposal for
+  new information sources (e.g. funding rates, volume structure) and wait
+  for the owner to decide. Do not start E2.
+
+E2. PPO redesign — ONLY if E1 passes, use the passing interval/horizon
+- Decision interval: the agent acts every k bars, k = the passing horizon
+  (env option, default 1 keeps old behaviour).
+- Position size instead of all-or-nothing: discrete actions
+  {0, 0.25, 0.5, 0.75, 1}, costs proportional to the change in position.
+- Larger rollouts so one window's trend cannot dominate an update
+  (n_steps × n_envs covering many episode windows; longer episodes).
+- Baseline to beat: the E1 cost-aware rule on the same interval/horizon,
+  plus buy-and-hold and cash, judged with the D1 rule.
+- Gate: 1 seed × 200k, judged on VALIDATION only: exposure must vary over
+  time (not constant) and the agent must beat the E1 rule on validation.
+  Only then 5 seeds × 1M; only a candidate that passes is evaluated on the
+  2025 test slice, once.
+
+## Suggested order
+E0 → E1 → (E2 only if E1 passes) → B7.
+
+When a task is done, mark it here (e.g. "E1 — done in #NN") in the same PR.
 
 ## Review guidelines
 For every PR, besides normal code review, check:
@@ -246,3 +311,5 @@ For every PR, besides normal code review, check:
   the same bars and on risk-adjusted terms, not only total return?
 - Does a verdict or claim of edge also beat the trivial policies (buy-and-hold,
   cash), and is the policy not constant (exposure, number of trades)?
+- Was anything evaluated on the 2025 test slice or the holdout that should have
+  been judged on validation only? Do forward-return targets have a purge gap?
