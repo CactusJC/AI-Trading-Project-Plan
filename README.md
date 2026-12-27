@@ -362,6 +362,14 @@ probe's IC intervals now bootstrap the fold-mean IC the gate
 thresholds instead of a pooled Spearman; intervals moved, mean
 ICs and the NO-GO verdict did not.)
 
+Follow-up (F1, Dec 2026): a range/mean-reversion event study (36
+combinations, z-score extremes on 15m/1h/4h, train+validation only,
+test slice untouched) found no reversal edge after costs: short
+horizons lose about the 0.30% round-trip cost, and the only positive
+long-horizon cells have CIs including 0 or negative excess over drift
+(`results/range-event-study-2026-12/`). F2/F3 do not start. New
+results, not changed numbers.
+
 ### Trainen met Docker (Unraid)
 
 Heb je een thuisserver met veel cores (bijv. Unraid op een DL360), dan is
