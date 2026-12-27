@@ -389,7 +389,7 @@ inventory loss. F1 found no reversal at 2σ extremes, but a grid works at ~1%
 spacing, so test it directly. Fees are lower here: limit orders on OKX spot pay
 the maker fee (~0.08% per side for a regular account).
 
-G1. Grid-bot backtest — done in this PR, gate NO-GO (results/grid-bot-2026-12/)
+G1. Grid-bot backtest — done in #43, gate NO-GO (results/grid-bot-2026-12/)
 - Data: dev data, train+validation part only (through 2025-02-06), 1m bars
   (needed: a grid fills on intrabar moves). Binance BTCUSDT as a proxy for
   OKX BTC/USDC; say so in the write-up. 2025 test slice and holdout untouched.
