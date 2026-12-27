@@ -1,0 +1,375 @@
+{
+  "seed": 0,
+  "commit": "ad0ba4c18982cad303a81a6e1650ee37ca3f2429",
+  "branch": "d4-d5-excess-reward",
+  "timesteps": 200000,
+  "train_seconds": 454.65529012680054,
+  "reward": "excess",
+  "ent_coef": 0.02,
+  "interval": "15m",
+  "command": "/usr/bin/python3 train_ppo.py --interval 15m --seeds 0 --timesteps 200000 --n-envs 4 --reward excess --ent-coef 0.02 --eval-freq 25000 --out-dir /kaggle/working/runs-d5 --cache-dir /kaggle/working/data/cache",
+  "evaluation": {
+    "seeds": [
+      {
+        "seed": 0,
+        "model": "/kaggle/working/runs-d5/seed_0/best/best_model.zip",
+        "initial_balance": 10000.0,
+        "final_equity": 9043.078343927775,
+        "total_return_pct": -9.56921656072225,
+        "cagr_pct": -10.652156180649818,
+        "sharpe": -0.05193219261017304,
+        "max_drawdown_pct": 35.76311244764251,
+        "num_trades": 1,
+        "win_rate_pct": 0.0,
+        "exposure_pct": 95.73998913425585
+      }
+    ],
+    "summary": {
+      "n_seeds": 1,
+      "return_pct": {
+        "median": -9.56921656072225,
+        "q1": -9.56921656072225,
+        "q3": -9.56921656072225,
+        "iqr": 0.0
+      },
+      "sharpe": {
+        "median": -0.05193219261017304,
+        "q1": -0.05193219261017304,
+        "q3": -0.05193219261017304,
+        "iqr": 0.0
+      },
+      "max_drawdown_pct": {
+        "median": 35.76311244764251,
+        "q1": 35.76311244764251,
+        "q3": 35.76311244764251,
+        "iqr": 0.0
+      },
+      "seeds_beating_ema": 1,
+      "seeds_beating_ema_sharpe": 1,
+      "seeds_beating_ema_return_and_sharpe": 1,
+      "seeds_beating_buy_and_hold": 1,
+      "seeds_beating_buy_and_hold_return_and_sharpe": 0,
+      "seeds_beating_cash_return_and_sharpe": 0,
+      "seeds_beating_all_baselines_return_and_sharpe": 0,
+      "constant_policy_seeds": 1,
+      "ema_return_pct": -58.349780355162075,
+      "ema_sharpe": -3.18957613412387,
+      "buy_and_hold_return_pct": -9.639677936368084,
+      "buy_and_hold_sharpe": -0.0467823594872522,
+      "cash_return_pct": 0.0,
+      "cash_sharpe": 0.0,
+      "verdict_criteria": {
+        "enough_seeds": false,
+        "majority_not_constant_policy": false,
+        "majority_beats_all_baselines_return_and_sharpe": false,
+        "median_beats_all_baselines_return": false,
+        "median_beats_all_baselines_sharpe": false
+      },
+      "verdict": "inconclusive",
+      "exposure_pct": {
+        "median": 95.73998913425585,
+        "q1": 95.73998913425585,
+        "q3": 95.73998913425585,
+        "iqr": 0.0
+      }
+    },
+    "ema_20_50": {
+      "initial_balance": 10000.0,
+      "final_equity": 4165.0219644837925,
+      "total_return_pct": -58.349780355162075,
+      "cagr_pct": -62.497782422332435,
+      "sharpe": -3.18957613412387,
+      "max_drawdown_pct": 58.644989504806524,
+      "num_trades": 317,
+      "win_rate_pct": 20.82018927444795
+    },
+    "buy_and_hold": {
+      "initial_balance": 10000.0,
+      "final_equity": 9036.032206363192,
+      "total_return_pct": -9.639677936368084,
+      "cagr_pct": -10.73010856548221,
+      "sharpe": -0.0467823594872522,
+      "max_drawdown_pct": 35.763112447641554,
+      "num_trades": 1,
+      "win_rate_pct": 0.0
+    }
+  },
+  "diagnosis": {
+    "runs_dir": "/kaggle/working/runs-d5",
+    "seeds": [
+      {
+        "seed_dir": "seed_0",
+        "validation": {
+          "evaluations": [
+            {
+              "timestep": 25000,
+              "mean_reward": -0.014077
+            },
+            {
+              "timestep": 50000,
+              "mean_reward": -0.387956
+            },
+            {
+              "timestep": 75000,
+              "mean_reward": -0.387956
+            },
+            {
+              "timestep": 100000,
+              "mean_reward": -0.387956
+            },
+            {
+              "timestep": 125000,
+              "mean_reward": -0.032129
+            },
+            {
+              "timestep": 150000,
+              "mean_reward": -0.387956
+            },
+            {
+              "timestep": 175000,
+              "mean_reward": -0.387956
+            },
+            {
+              "timestep": 200000,
+              "mean_reward": -0.387956
+            }
+          ],
+          "best_eval_index": 0,
+          "best_timestep": 25000,
+          "best_reward": -0.014077,
+          "first_reward": -0.014077,
+          "last_reward": -0.387956
+        },
+        "entropy": [
+          {
+            "step": 16384,
+            "entropy_loss": -0.6855331063270569
+          },
+          {
+            "step": 24576,
+            "entropy_loss": -0.6825366020202637
+          },
+          {
+            "step": 25000,
+            "entropy_loss": -0.6688941717147827
+          },
+          {
+            "step": 40960,
+            "entropy_loss": -0.6252782344818115
+          },
+          {
+            "step": 49152,
+            "entropy_loss": -0.5734198093414307
+          },
+          {
+            "step": 50000,
+            "entropy_loss": -0.5129519701004028
+          },
+          {
+            "step": 65536,
+            "entropy_loss": -0.4557822048664093
+          },
+          {
+            "step": 73728,
+            "entropy_loss": -0.39908725023269653
+          },
+          {
+            "step": 75000,
+            "entropy_loss": -0.3870300352573395
+          },
+          {
+            "step": 90112,
+            "entropy_loss": -0.34105393290519714
+          },
+          {
+            "step": 98304,
+            "entropy_loss": -0.2958354949951172
+          },
+          {
+            "step": 100000,
+            "entropy_loss": -0.279530793428421
+          },
+          {
+            "step": 114688,
+            "entropy_loss": -0.2453095018863678
+          },
+          {
+            "step": 122880,
+            "entropy_loss": -0.21420735120773315
+          },
+          {
+            "step": 125000,
+            "entropy_loss": -0.1831647753715515
+          },
+          {
+            "step": 139264,
+            "entropy_loss": -0.16037939488887787
+          },
+          {
+            "step": 147456,
+            "entropy_loss": -0.1316433697938919
+          },
+          {
+            "step": 150000,
+            "entropy_loss": -0.11914978176355362
+          },
+          {
+            "step": 163840,
+            "entropy_loss": -0.1039169579744339
+          },
+          {
+            "step": 172032,
+            "entropy_loss": -0.10207639634609222
+          },
+          {
+            "step": 175000,
+            "entropy_loss": -0.0983930379152298
+          },
+          {
+            "step": 188416,
+            "entropy_loss": -0.08863651007413864
+          },
+          {
+            "step": 196608,
+            "entropy_loss": -0.07379584014415741
+          },
+          {
+            "step": 200000,
+            "entropy_loss": -0.06490330398082733
+          }
+        ],
+        "checkpoints": [
+          "ppo_100000_steps.zip",
+          "ppo_125000_steps.zip",
+          "ppo_150000_steps.zip",
+          "ppo_175000_steps.zip",
+          "ppo_200000_steps.zip",
+          "ppo_25000_steps.zip",
+          "ppo_50000_steps.zip",
+          "ppo_75000_steps.zip"
+        ],
+        "checkpoint_exposure": [
+          {
+            "checkpoint": "ppo_100000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "ppo_125000_steps.zip",
+            "validation": {
+              "exposure_pct": 95.47154133776485,
+              "num_trades": 1,
+              "total_return_pct": 42.521819937995176
+            },
+            "test": {
+              "exposure_pct": 82.60841775590426,
+              "num_trades": 1,
+              "total_return_pct": 7.726378018606073
+            }
+          },
+          {
+            "checkpoint": "ppo_150000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "ppo_175000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "ppo_200000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "ppo_25000_steps.zip",
+            "validation": {
+              "exposure_pct": 98.9038381643284,
+              "num_trades": 1,
+              "total_return_pct": 45.11809588878237
+            },
+            "test": {
+              "exposure_pct": 95.73998913425585,
+              "num_trades": 1,
+              "total_return_pct": -9.56921656072225
+            }
+          },
+          {
+            "checkpoint": "ppo_50000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "ppo_75000_steps.zip",
+            "validation": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            },
+            "test": {
+              "exposure_pct": 0.0,
+              "num_trades": 0,
+              "total_return_pct": 0.0
+            }
+          },
+          {
+            "checkpoint": "best_model.zip",
+            "validation": {
+              "exposure_pct": 98.9038381643284,
+              "num_trades": 1,
+              "total_return_pct": 45.11809588878237
+            },
+            "test": {
+              "exposure_pct": 95.73998913425585,
+              "num_trades": 1,
+              "total_return_pct": -9.56921656072225
+            }
+          }
+        ],
+        "reward_mode": "excess",
+        "ent_coef": 0.02
+      }
+    ]
+  }
+}
