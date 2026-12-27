@@ -396,6 +396,7 @@ def main(argv=None) -> None:
         if args.holdout:
             append_holdout_log({
                 "script": "band_rebalancer.py --holdout",
+                "args": vars(args),
                 "variant": "B_brake",
                 "slice": [result["slice_start"], result["slice_end"]],
                 "metrics": result["chained"],
