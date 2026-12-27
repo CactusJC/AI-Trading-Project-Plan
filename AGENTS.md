@@ -309,7 +309,7 @@ Known failure modes to measure, not explain away: buying every dip in a crash
 (2022), many small wins with rare large losses (Sharpe looks fine until it
 doesn't), and fills assumed at the band touch.
 
-F1. Event study — no strategy yet — HIGH, do first
+F1. Event study — no strategy yet — HIGH, do first — done, gate NO-GO (results/range-event-study-2026-12/)
 - Data: same as E1: dev data, first 85% only (train+validation). The 2025
   test slice and the 2026 holdout are not touched. Intervals 15m, 1h, 4h.
 - Event: z = (close − SMA_20) / std_20 of close crosses below −k
